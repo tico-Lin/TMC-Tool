@@ -24,15 +24,4 @@ proptest! {
     #[test] fn prop_next_int_bounded_in_range(seed in any::<i64>(), bound in 1u32..=0x7FFF_FFFF) { let mut rng = JavaRng::from_seed(seed); for _ in 0..20 { let v = rng.next_int_bounded(bound); prop_assert!(v < bound); } }
     #[test] fn prop_next_float_in_range(seed in any::<i64>()) { let mut rng = JavaRng::from_seed(seed); for _ in 0..100 { let f = rng.next_float(); prop_assert!(f >= 0.0 && f < 1.0); } }
     #[test] fn prop_next_double_in_range(seed in any::<i64>()) { let mut rng = JavaRng::from_seed(seed); for _ in 0..100 { let d = rng.next_double(); prop_assert!(d >= 0.0 && d < 1.0); } }
-    #[test]
-    #[cfg(target_arch = "x86_64")]
-    fn prop_simd_matches_scalar(s0 in 0u64..=MASK, s1 in 0u64..=MASK, s2 in 0u64..=MASK, s3 in 0u64..=MASK) {
-        use chimera_core::lcg::simd::{step_seeds, step_seeds_scalar};
-        let init = [s0, s1, s2, s3];
-        let mut scalar = init;
-        step_seeds_scalar(&mut scalar);
-        let mut dispatch = init;
-        step_seeds(&mut dispatch);
-        prop_assert_eq!(scalar, dispatch);
-    }
 }

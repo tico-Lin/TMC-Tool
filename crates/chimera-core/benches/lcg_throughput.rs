@@ -1,19 +1,6 @@
 //! Criterion benchmark: LCG stepping throughput.
-use chimera_core::{
-    lcg::{
-        advance::lcg_advance_k,
-        constants::MASK,
-        simd::{step_seeds, step_seeds_scalar},
-    },
-    JavaRng,
-};
+use chimera_core::{lcg::advance::lcg_advance_k, JavaRng};
 use criterion::{black_box, criterion_group, criterion_main, BenchmarkId, Criterion, Throughput};
-
-fn make_seeds(n: usize) -> Vec<u64> {
-    (0..n as u64)
-        .map(|i| (i.wrapping_mul(0x9E3779B97F4A7C15).wrapping_add(0xCAFE_BABE)) & MASK)
-        .collect()
-}
 
 fn bench_java_rng_next_bits(c: &mut Criterion) {
     let mut group = c.benchmark_group("JavaRng/next_bits");
@@ -29,30 +16,6 @@ fn bench_java_rng_next_bits(c: &mut Criterion) {
     group.finish();
 }
 
-fn bench_step_seeds_scalar(c: &mut Criterion) {
-    let mut group = c.benchmark_group("lcg/step_scalar");
-    for &batch in &[4usize, 16, 64, 256, 512] {
-        group.throughput(Throughput::Elements(batch as u64));
-        group.bench_with_input(BenchmarkId::new("batch", batch), &batch, |b, &n| {
-            let mut seeds = make_seeds(n);
-            b.iter(|| step_seeds_scalar(black_box(&mut seeds)));
-        });
-    }
-    group.finish();
-}
-
-fn bench_step_seeds_simd(c: &mut Criterion) {
-    let mut group = c.benchmark_group("lcg/step_simd_dispatch");
-    for &batch in &[4usize, 16, 64, 256, 512] {
-        group.throughput(Throughput::Elements(batch as u64));
-        group.bench_with_input(BenchmarkId::new("batch", batch), &batch, |b, &n| {
-            let mut seeds = make_seeds(n);
-            b.iter(|| step_seeds(black_box(&mut seeds)));
-        });
-    }
-    group.finish();
-}
-
 fn bench_advance_k(c: &mut Criterion) {
     let mut group = c.benchmark_group("lcg/advance_k");
     let state = 0xCAFE_BABE_1234u64;
@@ -64,11 +27,5 @@ fn bench_advance_k(c: &mut Criterion) {
     group.finish();
 }
 
-criterion_group!(
-    benches,
-    bench_java_rng_next_bits,
-    bench_step_seeds_scalar,
-    bench_step_seeds_simd,
-    bench_advance_k
-);
+criterion_group!(benches, bench_java_rng_next_bits, bench_advance_k);
 criterion_main!(benches);

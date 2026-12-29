@@ -31,6 +31,120 @@ pub fn has_village_nearby(seed48: u64, cx: i32, cz: i32) -> bool {
     !crate::lcg::structure::is_outpost_generation_valid(seed48, cx, cz)
 }
 
+/// Expands a 48-bit structure seed across all 65,536 upper-16-bit values,
+/// reusing a single `BiomeGenerator` via `set_seed()` on the caller thread
+/// (no 65,536x allocations and no nested Rayon oversubscription).
+#[must_use]
+pub fn expand_48bit_to_64bit_biomes(
+    seed48: u64,
+    positions: &[(i64, i64)],
+    kind: StructureKind,
+    version: crate::features::version::GameVersion,
+    min_valid_count: usize,
+    max_results: Option<usize>,
+) -> Vec<i64> {
+    let total = positions.len();
+    if total < min_valid_count || max_results == Some(0) {
+        return Vec::new();
+    }
+
+    let mut bg = crate::features::biome::BiomeGenerator::new_with_version(
+        seed48,
+        crate::features::biome::Dimension::Overworld,
+        version,
+    );
+    let mut valid_seeds = Vec::new();
+
+    for upper in 0..65536u64 {
+        let seed64 = ((upper as i64) << 48) | (seed48 as i64);
+        bg.set_seed(seed64 as u64);
+
+        let mut valid = 0usize;
+        for (idx, &(x, z)) in positions.iter().enumerate() {
+            if bg.is_valid_structure_biome(x as i32, z as i32, kind) {
+                valid += 1;
+            }
+            if valid + (total - idx - 1) < min_valid_count {
+                break;
+            }
+        }
+
+        if valid >= min_valid_count {
+            valid_seeds.push(seed64);
+            if let Some(limit) = max_results {
+                if valid_seeds.len() >= limit {
+                    break;
+                }
+            }
+        }
+    }
+
+    valid_seeds
+}
+
+/// Parallel coarse-chunked variant of [`expand_48bit_to_64bit_biomes`] for standalone
+/// single-seed expansion. Allocates at most 1 `BiomeGenerator` per Rayon worker thread
+/// via `map_init` and returns verified 64-bit seeds in deterministic ascending order.
+#[must_use]
+pub fn expand_48bit_to_64bit_biomes_parallel(
+    seed48: u64,
+    positions: &[(i64, i64)],
+    kind: StructureKind,
+    version: crate::features::version::GameVersion,
+    min_valid_count: usize,
+) -> Vec<i64> {
+    use rayon::prelude::*;
+
+    let total = positions.len();
+    if total < min_valid_count {
+        return Vec::new();
+    }
+
+    const CHUNK: u64 = 4096;
+    const NUM_CHUNKS: u64 = 65536 / CHUNK;
+
+    let mut valid_seeds: Vec<i64> = (0..NUM_CHUNKS)
+        .into_par_iter()
+        .map_init(
+            || {
+                crate::features::biome::BiomeGenerator::new_with_version(
+                    seed48,
+                    crate::features::biome::Dimension::Overworld,
+                    version,
+                )
+            },
+            |bg, chunk_idx| {
+                let start = chunk_idx * CHUNK;
+                let end = start + CHUNK;
+                let mut local = Vec::new();
+                for upper in start..end {
+                    let seed64 = ((upper as i64) << 48) | (seed48 as i64);
+                    bg.set_seed(seed64 as u64);
+
+                    let mut valid = 0usize;
+                    for (idx, &(x, z)) in positions.iter().enumerate() {
+                        if bg.is_valid_structure_biome(x as i32, z as i32, kind) {
+                            valid += 1;
+                        }
+                        if valid + (total - idx - 1) < min_valid_count {
+                            break;
+                        }
+                    }
+
+                    if valid >= min_valid_count {
+                        local.push(seed64);
+                    }
+                }
+                local
+            },
+        )
+        .flatten()
+        .collect();
+
+    valid_seeds.sort_unstable_by_key(|&s| s as u64);
+    valid_seeds
+}
+
 pub struct CompoundPipeline {
     pub profile: SearchProfile,
     pub config: QuadSearchConfig,
@@ -141,6 +255,123 @@ impl CompoundPipeline {
         }
     }
 
+    /// Returns the list of active (non-disabled) scoring module names for telemetry reporting.
+    #[must_use]
+    pub fn active_module_names(&self) -> Vec<String> {
+        match &self.profile {
+            SearchProfile::AicAutonomous => vec![
+                "WitchHutCluster".into(),
+                "OceanMonumentCluster".into(),
+                "PillagerOutpostRaid".into(),
+                "FortressCrossroads".into(),
+                "BlazeSpawner".into(),
+                "SlimeProductivity".into(),
+            ],
+            SearchProfile::QuadWitchHut => vec!["WitchHut".into()],
+            SearchProfile::QuadMonument => vec!["OceanMonument".into()],
+            SearchProfile::QuadPillagerOutpost => vec!["PillagerOutpost".into()],
+            SearchProfile::SoulSandFortress { .. } => vec!["FortressCrossroads".into()],
+            SearchProfile::SlimeSpecialist => vec!["SlimeProductivity".into()],
+            SearchProfile::Modular => self
+                .goals
+                .modules
+                .iter()
+                .filter_map(|m| match m {
+                    ScoringModule::PillagerOutpost { .. } => Some("PillagerOutpost".into()),
+                    ScoringModule::WitchHut { .. } => Some("WitchHut".into()),
+                    ScoringModule::FortressCrossroads { .. } => Some("FortressCrossroads".into()),
+                    ScoringModule::BlazeSpawner { .. } => Some("BlazeSpawner".into()),
+                    ScoringModule::SlimeProductivity { .. } => Some("SlimeProductivity".into()),
+                    ScoringModule::DistancePenalty { .. } => Some("DistancePenalty".into()),
+                    ScoringModule::MultiSpawner { .. } | ScoringModule::TwelveEyePortal { .. } => {
+                        None
+                    }
+                })
+                .collect(),
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn emit_quad_cluster_results(
+        &self,
+        seed48: u64,
+        cand: &crate::pipeline::tier0::Tier0Candidate,
+        kind: StructureKind,
+        kind_prefix: &str,
+        label: &str,
+        module_type: &str,
+        base_score: f64,
+        detail_suffix: &str,
+        results: &mut Vec<SeedInfoDto>,
+    ) {
+        let valid_64bit_seeds = expand_48bit_to_64bit_biomes(
+            seed48,
+            &cand.positions,
+            kind,
+            self.version,
+            cand.positions.len(),
+            None,
+        );
+        if valid_64bit_seeds.is_empty() {
+            return;
+        }
+
+        let cx = cand.center.0;
+        let cz = cand.center.1;
+        let score = base_score + (128.0 - cand.mec_radius).max(0.0) * 2.0;
+        let mut bg = crate::features::biome::BiomeGenerator::new_with_version(
+            valid_64bit_seeds[0] as u64,
+            crate::features::biome::Dimension::Overworld,
+            self.version,
+        );
+
+        for real_seed in valid_64bit_seeds {
+            bg.set_seed(real_seed as u64);
+            let slime_heatmap = self.generate_slime_heatmap(real_seed, cx, cz);
+            let mut sum_y = 0i64;
+            let structures: Vec<StructureDto> = cand
+                .positions
+                .iter()
+                .enumerate()
+                .map(|(i, (x, z))| {
+                    let y = bg.get_surface_height(*x as i32, *z as i32);
+                    sum_y += y as i64;
+                    let details = if kind == StructureKind::PillagerOutpost {
+                        format!("{} {} (village-free)", label, i + 1)
+                    } else {
+                        format!("{} {} (MEC radius: {:.1}m)", label, i + 1, cand.mec_radius)
+                    };
+                    StructureDto {
+                        kind: format!("{}_{}", kind_prefix, i + 1),
+                        x: *x,
+                        z: *z,
+                        y: Some(y),
+                        count: Some(4),
+                        details: Some(details),
+                    }
+                })
+                .collect();
+            let avg_y = (sum_y as f64 / cand.positions.len() as f64).round() as i64;
+
+            results.push(SeedInfoDto {
+                seed: real_seed,
+                structures,
+                module_scores: vec![ModuleScoreDto {
+                    module_type: module_type.into(),
+                    raw_value: 4.0,
+                    weighted_score: score,
+                    details: format!("{} (radius: {:.1}m)", detail_suffix, cand.mec_radius),
+                }],
+                slime_heatmap,
+                score,
+                tier_grade: Some("S+".into()),
+                afk_sweet_spot: Some((cx, avg_y, cz)),
+                nether_coords: Some((cx / 8, cz / 8)),
+                synergy_multiplier: Some(1.0),
+            });
+        }
+    }
+
     /// Evaluates a 48-bit structure seed candidate according to current profile.
     pub fn evaluate_seed48(&self, seed48: u64) -> Vec<SeedInfoDto> {
         let mut results = Vec::new();
@@ -163,33 +394,14 @@ impl CompoundPipeline {
                         AFK_RADIUS,
                     );
                     if cluster.count >= 3 {
-                        let mut bg = crate::features::biome::BiomeGenerator::new_with_version(
+                        let valid_64bit_seeds = expand_48bit_to_64bit_biomes(
                             seed48,
-                            crate::features::biome::Dimension::Overworld,
+                            &cluster.positions,
+                            StructureKind::WitchHut,
                             self.version,
+                            3,
+                            Some(8),
                         );
-                        let mut valid_64bit_seeds = Vec::new();
-                        for upper in 0..65536u64 {
-                            let seed64 = ((upper as i64) << 48) | (seed48 as i64);
-                            bg.set_seed(seed64 as u64);
-                            let valid_count = cluster
-                                .positions
-                                .iter()
-                                .filter(|&&(x, z)| {
-                                    bg.is_valid_structure_biome(
-                                        x as i32,
-                                        z as i32,
-                                        StructureKind::WitchHut,
-                                    )
-                                })
-                                .count() as u32;
-                            if valid_count >= 3 {
-                                valid_64bit_seeds.push(seed64);
-                                if valid_64bit_seeds.len() >= 8 {
-                                    break;
-                                }
-                            }
-                        }
 
                         for real_seed in valid_64bit_seeds {
                             let eval = engine.evaluate_seed(real_seed);
@@ -211,224 +423,51 @@ impl CompoundPipeline {
             }
             SearchProfile::QuadWitchHut => {
                 if let Some(cand) = tier0_check_seed(seed48, &self.config) {
-                    let cx = cand.center.0;
-                    let cz = cand.center.1;
-                    use rayon::prelude::*;
-                    let valid_64bit_seeds: Vec<i64> = (0..65536u64)
-                        .into_par_iter()
-                        .filter_map(|upper| {
-                            let seed64 = ((upper as i64) << 48) | (seed48 as i64);
-                            let bg = crate::features::biome::BiomeGenerator::new_with_version(
-                                seed64 as u64,
-                                crate::features::biome::Dimension::Overworld,
-                                self.version,
-                            );
-                            let all_valid = cand.positions.iter().all(|&(x, z)| {
-                                bg.is_valid_structure_biome(
-                                    x as i32,
-                                    z as i32,
-                                    StructureKind::WitchHut,
-                                )
-                            });
-                            if all_valid {
-                                Some(seed64)
-                            } else {
-                                None
-                            }
-                        })
-                        .collect();
-
-                    for real_seed in valid_64bit_seeds {
-                        let slime_heatmap = self.generate_slime_heatmap(real_seed, cx, cz);
-                        let structures = cand
-                            .positions
-                            .iter()
-                            .enumerate()
-                            .map(|(i, (x, z))| StructureDto {
-                                kind: format!("witch_hut_{}", i + 1),
-                                x: *x,
-                                z: *z,
-                                y: Some(64),
-                                count: Some(4),
-                                details: Some(format!(
-                                    "Hut {} (MEC radius: {:.1}m)",
-                                    i + 1,
-                                    cand.mec_radius
-                                )),
-                            })
-                            .collect();
-
-                        let score = 450.0 + (128.0 - cand.mec_radius).max(0.0) * 2.0;
-                        results.push(SeedInfoDto {
-                            seed: real_seed,
-                            structures,
-                            module_scores: vec![ModuleScoreDto {
-                                module_type: "WitchHut".into(),
-                                raw_value: 4.0,
-                                weighted_score: score,
-                                details: format!(
-                                    "4-connected witch hut (MEC radius: {:.1}m)",
-                                    cand.mec_radius
-                                ),
-                            }],
-                            slime_heatmap,
-                            score,
-                            tier_grade: Some("S+".into()),
-                            afk_sweet_spot: Some((cx, 64, cz)),
-                            nether_coords: Some((cx / 8, cz / 8)),
-                            synergy_multiplier: Some(1.0),
-                        });
-                    }
+                    self.emit_quad_cluster_results(
+                        seed48,
+                        &cand,
+                        StructureKind::WitchHut,
+                        "witch_hut",
+                        "Hut",
+                        "WitchHut",
+                        450.0,
+                        "4-connected witch hut",
+                        &mut results,
+                    );
                 }
             }
             SearchProfile::QuadMonument => {
                 if let Some(cand) = tier0_check_seed(seed48, &self.config) {
-                    let cx = cand.center.0;
-                    let cz = cand.center.1;
-                    use rayon::prelude::*;
-                    let valid_64bit_seeds: Vec<i64> = (0..65536u64)
-                        .into_par_iter()
-                        .filter_map(|upper| {
-                            let seed64 = ((upper as i64) << 48) | (seed48 as i64);
-                            let bg = crate::features::biome::BiomeGenerator::new_with_version(
-                                seed64 as u64,
-                                crate::features::biome::Dimension::Overworld,
-                                self.version,
-                            );
-                            let all_valid = cand.positions.iter().all(|&(x, z)| {
-                                bg.is_valid_structure_biome(
-                                    x as i32,
-                                    z as i32,
-                                    StructureKind::OceanMonument,
-                                )
-                            });
-                            if all_valid {
-                                Some(seed64)
-                            } else {
-                                None
-                            }
-                        })
-                        .collect();
-
-                    for real_seed in valid_64bit_seeds {
-                        let slime_heatmap = self.generate_slime_heatmap(real_seed, cx, cz);
-                        let structures = cand
-                            .positions
-                            .iter()
-                            .enumerate()
-                            .map(|(i, (x, z))| StructureDto {
-                                kind: format!("ocean_monument_{}", i + 1),
-                                x: *x,
-                                z: *z,
-                                y: Some(64),
-                                count: Some(4),
-                                details: Some(format!(
-                                    "Monument {} (MEC radius: {:.1}m)",
-                                    i + 1,
-                                    cand.mec_radius
-                                )),
-                            })
-                            .collect();
-
-                        let score = 420.0 + (128.0 - cand.mec_radius).max(0.0) * 2.0;
-                        results.push(SeedInfoDto {
-                            seed: real_seed,
-                            structures,
-                            module_scores: vec![ModuleScoreDto {
-                                module_type: "OceanMonument".into(),
-                                raw_value: 4.0,
-                                weighted_score: score,
-                                details: format!(
-                                    "4-connected ocean monument (MEC radius: {:.1}m)",
-                                    cand.mec_radius
-                                ),
-                            }],
-                            slime_heatmap,
-                            score,
-                            tier_grade: Some("S+".into()),
-                            afk_sweet_spot: Some((cx, 64, cz)),
-                            nether_coords: Some((cx / 8, cz / 8)),
-                            synergy_multiplier: Some(1.0),
-                        });
-                    }
+                    self.emit_quad_cluster_results(
+                        seed48,
+                        &cand,
+                        StructureKind::OceanMonument,
+                        "ocean_monument",
+                        "Monument",
+                        "OceanMonument",
+                        420.0,
+                        "4-connected ocean monument",
+                        &mut results,
+                    );
                 }
             }
             SearchProfile::QuadPillagerOutpost => {
                 if let Some(cand) = tier0_check_seed(seed48, &self.config) {
-                    let mut valid = true;
-                    for (px, pz) in cand.positions {
-                        let cx = (px >> 4) as i32;
-                        let cz = (pz >> 4) as i32;
-                        if has_village_nearby(seed48, cx, cz) {
-                            valid = false;
-                            break;
-                        }
-                    }
-                    if valid {
-                        let cx = cand.center.0;
-                        let cz = cand.center.1;
-                        use rayon::prelude::*;
-                        let valid_64bit_seeds: Vec<i64> = (0..65536u64)
-                            .into_par_iter()
-                            .filter_map(|upper| {
-                                let seed64 = ((upper as i64) << 48) | (seed48 as i64);
-                                let bg = crate::features::biome::BiomeGenerator::new_with_version(
-                                    seed64 as u64,
-                                    crate::features::biome::Dimension::Overworld,
-                                    self.version,
-                                );
-                                let all_valid = cand.positions.iter().all(|&(x, z)| {
-                                    bg.is_valid_structure_biome(
-                                        x as i32,
-                                        z as i32,
-                                        StructureKind::PillagerOutpost,
-                                    )
-                                });
-                                if all_valid {
-                                    Some(seed64)
-                                } else {
-                                    None
-                                }
-                            })
-                            .collect();
-
-                        for real_seed in valid_64bit_seeds {
-                            let slime_heatmap = self.generate_slime_heatmap(real_seed, cx, cz);
-                            let structures = cand
-                                .positions
-                                .iter()
-                                .enumerate()
-                                .map(|(i, (x, z))| StructureDto {
-                                    kind: format!("pillager_outpost_{}", i + 1),
-                                    x: *x,
-                                    z: *z,
-                                    y: Some(72),
-                                    count: Some(4),
-                                    details: Some(format!("Outpost {} (village-free)", i + 1)),
-                                })
-                                .collect();
-
-                            let score = 480.0 + (128.0 - cand.mec_radius).max(0.0) * 2.0;
-                            results.push(SeedInfoDto {
-                                seed: real_seed,
-                                structures,
-                                module_scores: vec![ModuleScoreDto {
-                                    module_type: "PillagerOutpost".into(),
-                                    raw_value: 4.0,
-                                    weighted_score: score,
-                                    details: format!(
-                                        "4-connected raid outpost (village-free, radius: {:.1}m)",
-                                        cand.mec_radius
-                                    ),
-                                }],
-                                slime_heatmap,
-                                score,
-                                tier_grade: Some("S+".into()),
-                                afk_sweet_spot: Some((cx, 72, cz)),
-                                nether_coords: Some((cx / 8, cz / 8)),
-                                synergy_multiplier: Some(1.0),
-                            });
-                        }
+                    let village_free = cand.positions.iter().all(|&(px, pz)| {
+                        !has_village_nearby(seed48, (px >> 4) as i32, (pz >> 4) as i32)
+                    });
+                    if village_free {
+                        self.emit_quad_cluster_results(
+                            seed48,
+                            &cand,
+                            StructureKind::PillagerOutpost,
+                            "pillager_outpost",
+                            "Outpost",
+                            "PillagerOutpost",
+                            480.0,
+                            "4-connected raid outpost (village-free)",
+                            &mut results,
+                        );
                     }
                 }
             }
@@ -611,39 +650,26 @@ impl CompoundPipeline {
             }
 
             if let Some(kind) = candidate_kind {
-                let mut bg = crate::features::biome::BiomeGenerator::new_with_version(
-                    seed48,
-                    crate::features::biome::Dimension::Overworld,
-                    self.version,
-                );
-                let mut valid_64bit_seeds = Vec::new();
-
-                for upper in 0..65536u64 {
-                    let seed64 = ((upper as i64) << 48) | (seed48 as i64);
-                    bg.set_seed(seed64 as u64);
-                    let valid_count = candidate_positions
-                        .iter()
-                        .filter(|&&(x, z)| {
-                            if kind == StructureKind::PillagerOutpost
-                                && has_village_nearby(
-                                    seed64 as u64,
-                                    (x >> 4) as i32,
-                                    (z >> 4) as i32,
-                                )
-                            {
-                                return false;
-                            }
-                            bg.is_valid_structure_biome(x as i32, z as i32, kind)
+                let filtered_positions: Vec<(i64, i64)> = if kind == StructureKind::PillagerOutpost
+                {
+                    candidate_positions
+                        .into_iter()
+                        .filter(|&(x, z)| {
+                            !has_village_nearby(seed48, (x >> 4) as i32, (z >> 4) as i32)
                         })
-                        .count() as u32;
+                        .collect()
+                } else {
+                    candidate_positions
+                };
 
-                    if valid_count >= target_min_count {
-                        valid_64bit_seeds.push(seed64);
-                        if valid_64bit_seeds.len() >= 8 {
-                            break;
-                        }
-                    }
-                }
+                let valid_64bit_seeds = expand_48bit_to_64bit_biomes(
+                    seed48,
+                    &filtered_positions,
+                    kind,
+                    self.version,
+                    target_min_count as usize,
+                    Some(8),
+                );
 
                 for real_seed in valid_64bit_seeds {
                     self.evaluate_modular_seed64(real_seed as u64, results);
@@ -1266,5 +1292,56 @@ mod tests {
         for r in &results {
             eprintln!("Seed {} score={}", r.seed, r.score);
         }
+    }
+
+    #[test]
+    fn test_expand_48bit_to_64bit_biomes_and_quad_witch_hut() {
+        let cluster = crate::features::structures::find_structure_cluster(
+            875063645,
+            StructureKind::WitchHut,
+            GameVersion::V1_21,
+            3,
+            AFK_RADIUS,
+        );
+        assert_eq!(cluster.count, 4);
+
+        let expanded = expand_48bit_to_64bit_biomes(
+            875063645,
+            &cluster.positions,
+            StructureKind::WitchHut,
+            GameVersion::V1_21,
+            4,
+            None,
+        );
+        assert!(
+            expanded.contains(&95701492956686685),
+            "expand_48bit_to_64bit_biomes must find verified seed 95701492956686685"
+        );
+        let expanded_par = expand_48bit_to_64bit_biomes_parallel(
+            875063645,
+            &cluster.positions,
+            StructureKind::WitchHut,
+            GameVersion::V1_21,
+            4,
+        );
+        assert_eq!(
+            expanded_par, expanded,
+            "parallel expansion must match sequential expansion deterministically"
+        );
+
+        let pipeline = CompoundPipeline::new(
+            SearchProfile::QuadWitchHut,
+            Some(crate::features::bounds::CoordinateBounds {
+                min_x: -500,
+                max_x: 500,
+                min_z: 1000,
+                max_z: 2000,
+            }),
+            SearchGoalProfile::default(),
+            GameVersion::V1_21,
+        );
+        let res = pipeline.evaluate_seed48(875063645);
+        assert_eq!(res.len(), expanded.len());
+        assert!(res.iter().any(|c| c.seed == 95701492956686685));
     }
 }
