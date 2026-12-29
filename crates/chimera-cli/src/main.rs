@@ -1,12 +1,12 @@
-use clap::{Parser, Subcommand};
 use anyhow::Result;
+use chimera_core::ipc::TelemetryEmitter;
+use chimera_core::pipeline::compound::SearchProfile;
+use chimera_core::pipeline::worker::{run_search, SearchConfig, SearchState};
+use clap::{Parser, Subcommand};
 use indicatif::{ProgressBar, ProgressStyle};
 use std::sync::Arc;
 use std::time::Duration;
 use tracing_subscriber::FmtSubscriber;
-use chimera_core::pipeline::worker::{run_search, SearchConfig, SearchState};
-use chimera_core::pipeline::compound::SearchProfile;
-use chimera_core::ipc::TelemetryEmitter;
 
 #[derive(Parser)]
 #[command(name = "chimera")]
@@ -58,17 +58,22 @@ fn main() -> Result<()> {
 
     match cli.command {
         Commands::Inspect { seed, range } => {
-            println!("Inspecting seed {} across {} region radius (approx ±{} blocks)...", seed, range, range * 512);
-            
+            println!(
+                "Inspecting seed {} across {} region radius (approx ±{} blocks)...",
+                seed,
+                range,
+                range * 512
+            );
+
             let pipeline = chimera_core::pipeline::compound::CompoundPipeline::new(
-                SearchProfile::Modular, 
+                SearchProfile::Modular,
                 None,
                 chimera_core::features::scoring::SearchGoalProfile::redstone_preset(),
-                chimera_core::features::version::GameVersion::default()
+                chimera_core::features::version::GameVersion::default(),
             );
-            
+
             let info = pipeline.inspect_seed(seed, range as i32);
-            
+
             println!("\n=======================================================");
             println!("   PROJECT CHIMERA - TMC AIC INTELLIGENT INSPECTION");
             println!("=======================================================");
@@ -81,37 +86,74 @@ fn main() -> Result<()> {
                 println!("跨結構農場綜效倍率 (Synergy Multiplier): {:.2}x", synergy);
             }
             if let Some((ax, ay, az)) = info.afk_sweet_spot {
-                println!("最佳單人掛機中心點 (AFK Sweet Spot): ({}, {}, {})", ax, ay, az);
+                println!(
+                    "最佳單人掛機中心點 (AFK Sweet Spot): ({}, {}, {})",
+                    ax, ay, az
+                );
             }
             if let Some((nx, nz)) = info.nether_coords {
-                println!("對應地獄基岩頂通道 (Nether Hub Transit): ({}, 120, {})", nx, nz);
+                println!(
+                    "對應地獄基岩頂通道 (Nether Hub Transit): ({}, 120, {})",
+                    nx, nz
+                );
             }
             println!("-------------------------------------------------------");
-            
-            println!("[Structures & Clusters Found ({} in radius)]:", info.structures.len());
+
+            println!(
+                "[Structures & Clusters Found ({} in radius)]:",
+                info.structures.len()
+            );
             if info.structures.is_empty() {
                 println!("  (No major structures in immediate radius)");
             } else {
                 for s in &info.structures {
-                    println!("  * {:<24} (X: {:>6}, Z: {:>6}) - {}", s.kind, s.x, s.z, s.details.as_deref().unwrap_or(""));
+                    println!(
+                        "  * {:<24} (X: {:>6}, Z: {:>6}) - {}",
+                        s.kind,
+                        s.x,
+                        s.z,
+                        s.details.as_deref().unwrap_or("")
+                    );
                 }
             }
 
             println!("\n[Technical Score Breakdown]:");
             for m in &info.module_scores {
-                println!("  - {:<24}: {:>6.1} pts | {}", m.module_type, m.weighted_score, m.details);
+                println!(
+                    "  - {:<24}: {:>6.1} pts | {}",
+                    m.module_type, m.weighted_score, m.details
+                );
             }
 
             if let Some(sh) = &info.slime_heatmap {
-                println!("\n[Slime Chunks Heatmap]: 32x32 chunks mapped around primary focal point.");
-                println!("  Origin Chunk: ({}, {}) | Width: {} | Height: {}", sh.origin_cx, sh.origin_cz, sh.width, sh.height);
+                println!(
+                    "\n[Slime Chunks Heatmap]: 32x32 chunks mapped around primary focal point."
+                );
+                println!(
+                    "  Origin Chunk: ({}, {}) | Width: {} | Height: {}",
+                    sh.origin_cx, sh.origin_cz, sh.width, sh.height
+                );
             }
             println!("=======================================================\n");
         }
-        Commands::Mine { target, threads, start_seed, end_seed, min_x, max_x, min_z, max_z, gpu } => {
-            println!("Mining target '{}' from {} to {} with {} threads (GPU: {})", target, start_seed, end_seed, threads, gpu);
-            
-            let bounds = if min_x.is_some() || max_x.is_some() || min_z.is_some() || max_z.is_some() {
+        Commands::Mine {
+            target,
+            threads,
+            start_seed,
+            end_seed,
+            min_x,
+            max_x,
+            min_z,
+            max_z,
+            gpu,
+        } => {
+            println!(
+                "Mining target '{}' from {} to {} with {} threads (GPU: {})",
+                target, start_seed, end_seed, threads, gpu
+            );
+
+            let bounds = if min_x.is_some() || max_x.is_some() || min_z.is_some() || max_z.is_some()
+            {
                 Some(chimera_core::features::bounds::CoordinateBounds {
                     min_x: min_x.unwrap_or(-5000),
                     max_x: max_x.unwrap_or(5000),
@@ -121,7 +163,7 @@ fn main() -> Result<()> {
             } else {
                 None
             };
-            
+
             let (profile, goals) = match target.as_str() {
                 "aic" | "auto" => (SearchProfile::AicAutonomous, chimera_core::features::scoring::SearchGoalProfile::default()),
                 "quad-witch" => (SearchProfile::QuadWitchHut, chimera_core::features::scoring::SearchGoalProfile::default()),
@@ -137,7 +179,7 @@ fn main() -> Result<()> {
 
             let state = SearchState::new();
             let emitter = Arc::new(TelemetryEmitter::new(1024, 1024));
-            
+
             let state_clone = Arc::clone(&state);
             ctrlc::set_handler(move || {
                 println!("\nReceived Ctrl+C, cancelling search...");
@@ -155,7 +197,7 @@ fn main() -> Result<()> {
                 top_k: 100,
                 use_gpu: gpu,
             };
-            
+
             let pb = ProgressBar::new(end_seed.saturating_sub(start_seed));
             pb.set_style(ProgressStyle::default_bar()
                 .template("{spinner:.green} [{elapsed_precise}] [{bar:40.cyan/blue}] {pos}/{len} ({eta}) - {msg}")?
@@ -165,7 +207,7 @@ fn main() -> Result<()> {
             let em_monitor = Arc::clone(&emitter);
             let st_monitor = Arc::clone(&state);
             let pb_monitor = pb.clone();
-            
+
             std::thread::spawn(move || {
                 loop {
                     std::thread::sleep(Duration::from_millis(100));
@@ -179,9 +221,12 @@ fn main() -> Result<()> {
                             telemetry.seeds_per_sec, telemetry.candidates_found
                         ));
                     }
-                    
+
                     while let Some(candidate) = em_monitor.try_recv_candidate() {
-                        pb_monitor.println(format!("> FOUND SEED: {:<20} | Score: {:.1}", candidate.seed, candidate.score));
+                        pb_monitor.println(format!(
+                            "> FOUND SEED: {:<20} | Score: {:.1}",
+                            candidate.seed, candidate.score
+                        ));
                         // Append to candidates.jsonl
                         let line = serde_json::to_string(&candidate).unwrap() + "\n";
                         let _ = std::fs::OpenOptions::new()
@@ -199,13 +244,32 @@ fn main() -> Result<()> {
             let results = run_search(config, state, Some(emitter));
             pb.finish_with_message("Search complete");
 
-            println!("Search completed! Found {} candidates. Results saved to candidates.jsonl", results.len());
+            println!(
+                "Search completed! Found {} candidates. Results saved to candidates.jsonl",
+                results.len()
+            );
             for (i, r) in results.iter().take(5).enumerate() {
-                let grade_str = r.tier_grade.as_deref().map(|g| format!("[{}] ", g)).unwrap_or_default();
-                println!("[Top {}] {}Seed: {} | Autonomous Score: {:.1}", i + 1, grade_str, r.seed, r.score);
+                let grade_str = r
+                    .tier_grade
+                    .as_deref()
+                    .map(|g| format!("[{}] ", g))
+                    .unwrap_or_default();
+                println!(
+                    "[Top {}] {}Seed: {} | Autonomous Score: {:.1}",
+                    i + 1,
+                    grade_str,
+                    r.seed,
+                    r.score
+                );
                 if let Some((ax, ay, az)) = r.afk_sweet_spot {
-                    println!("   * 最佳單人掛機點 (AFK): ({}, {}, {}) | 地獄通道: ({}, 120, {})", 
-                        ax, ay, az, ax / 8, az / 8);
+                    println!(
+                        "   * 最佳單人掛機點 (AFK): ({}, {}, {}) | 地獄通道: ({}, 120, {})",
+                        ax,
+                        ay,
+                        az,
+                        ax / 8,
+                        az / 8
+                    );
                 }
                 for s in &r.structures {
                     println!("   * {} at ({}, {})", s.kind, s.x, s.z);

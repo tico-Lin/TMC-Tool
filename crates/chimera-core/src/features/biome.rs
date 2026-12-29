@@ -199,7 +199,8 @@ impl OctaveNoise {
         let mut amp = 1.0;
         let mut total_amp = 0.0;
         for i in 0..octaves_count {
-            let p = Perlin2D::new(seed.wrapping_add((i as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)));
+            let p =
+                Perlin2D::new(seed.wrapping_add((i as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)));
             let freq = (1 << i) as f64 / base_scale;
             octaves.push((p, amp, freq));
             total_amp += amp;
@@ -207,7 +208,11 @@ impl OctaveNoise {
         }
         Self {
             octaves,
-            norm: if total_amp > 0.0 { 1.0 / total_amp } else { 1.0 },
+            norm: if total_amp > 0.0 {
+                1.0 / total_amp
+            } else {
+                1.0
+            },
         }
     }
 
@@ -246,11 +251,19 @@ pub enum Dimension {
 impl BiomeGenerator {
     #[must_use]
     pub fn new(seed: u64, dimension: Dimension) -> Self {
-        Self::new_with_version(seed, dimension, crate::features::version::GameVersion::default())
+        Self::new_with_version(
+            seed,
+            dimension,
+            crate::features::version::GameVersion::default(),
+        )
     }
 
     #[must_use]
-    pub fn new_with_version(seed: u64, dimension: Dimension, version: crate::features::version::GameVersion) -> Self {
+    pub fn new_with_version(
+        seed: u64,
+        dimension: Dimension,
+        version: crate::features::version::GameVersion,
+    ) -> Self {
         let continentalness_noise = OctaveNoise::new(seed ^ 0x9E37_79B9_7F4A_7C15, 4, 2048.0);
         let temperature_noise = OctaveNoise::new(seed ^ 0x6A09_E667_F3BC_C908, 3, 1024.0);
         let humidity_noise = OctaveNoise::new(seed ^ 0xBB67_AE85_84CA_A73B, 3, 1024.0);
@@ -265,7 +278,11 @@ impl BiomeGenerator {
             humidity_noise,
             erosion_noise,
             #[cfg(feature = "cubiomes-native")]
-            native: native::NativeCubiomesGenerator::new(seed, dimension, version.to_cubiomes_version()),
+            native: native::NativeCubiomesGenerator::new(
+                seed,
+                dimension,
+                version.to_cubiomes_version(),
+            ),
         }
     }
 
@@ -401,14 +418,19 @@ impl BiomeGenerator {
 
     /// Verifies if a given structure at a specific coordinate is in a valid biome.
     #[must_use]
-    pub fn is_valid_structure_biome(&self, x: i32, z: i32, structure: super::structures::StructureKind) -> bool {
+    pub fn is_valid_structure_biome(
+        &self,
+        x: i32,
+        z: i32,
+        structure: super::structures::StructureKind,
+    ) -> bool {
         #[cfg(feature = "cubiomes-native")]
         {
             let struct_type = match structure {
                 super::structures::StructureKind::WitchHut => 3, // Swamp_Hut
                 super::structures::StructureKind::OceanMonument => 8, // Monument
                 super::structures::StructureKind::PillagerOutpost => 10, // Outpost
-                super::structures::StructureKind::Mansion => 9, // Mansion
+                super::structures::StructureKind::Mansion => 9,  // Mansion
                 super::structures::StructureKind::DesertTemple => 1, // Desert_Pyramid
                 super::structures::StructureKind::JungleTemple => 2, // Jungle_Temple
                 super::structures::StructureKind::AncientCity => 13, // Ancient_City
@@ -424,7 +446,10 @@ impl BiomeGenerator {
             match structure {
                 super::structures::StructureKind::WitchHut => biome == BiomeID::Swamp,
                 super::structures::StructureKind::OceanMonument => {
-                    matches!(biome, BiomeID::Ocean | BiomeID::DeepOcean | BiomeID::FrozenOcean)
+                    matches!(
+                        biome,
+                        BiomeID::Ocean | BiomeID::DeepOcean | BiomeID::FrozenOcean
+                    )
                 }
                 super::structures::StructureKind::PillagerOutpost => {
                     matches!(
@@ -464,7 +489,7 @@ impl BiomeGenerator {
 #[cfg(feature = "cubiomes-native")]
 pub mod native {
     use super::{BiomeID, Dimension};
-    
+
     // Abstracted C FFI bindings
     #[repr(C)]
     pub struct Generator {
@@ -475,7 +500,12 @@ pub mod native {
         fn cubiomes_create_generator(mc_version: i32, dim: i32, seed: u64) -> *mut Generator;
         fn cubiomes_set_seed(g: *mut Generator, dim: i32, seed: u64);
         fn cubiomes_get_biome_at(g: *const Generator, scale: i32, x: i32, y: i32, z: i32) -> i32;
-        fn cubiomes_is_viable_structure_pos(struct_type: i32, g: *mut Generator, block_x: i32, block_z: i32) -> i32;
+        fn cubiomes_is_viable_structure_pos(
+            struct_type: i32,
+            g: *mut Generator,
+            block_x: i32,
+            block_z: i32,
+        ) -> i32;
         fn cubiomes_get_approx_height(g: *const Generator, block_x: i32, block_z: i32) -> i32;
         fn cubiomes_destroy_generator(g: *mut Generator);
     }
@@ -510,7 +540,7 @@ pub mod native {
                 cubiomes_set_seed(self.generator_ptr, dim_int, seed);
             }
         }
-        
+
         pub fn get_biome_at(&self, block_x: i32, _block_y: i32, block_z: i32) -> BiomeID {
             unsafe {
                 let id = cubiomes_get_biome_at(self.generator_ptr, 1, block_x, 64, block_z);
@@ -518,19 +548,23 @@ pub mod native {
             }
         }
 
-        pub fn is_viable_structure_pos(&self, struct_type: i32, block_x: i32, block_z: i32) -> bool {
+        pub fn is_viable_structure_pos(
+            &self,
+            struct_type: i32,
+            block_x: i32,
+            block_z: i32,
+        ) -> bool {
             unsafe {
-                cubiomes_is_viable_structure_pos(struct_type, self.generator_ptr, block_x, block_z) != 0
+                cubiomes_is_viable_structure_pos(struct_type, self.generator_ptr, block_x, block_z)
+                    != 0
             }
         }
 
         pub fn get_surface_height(&self, x: i32, z: i32) -> i32 {
-            unsafe {
-                cubiomes_get_approx_height(self.generator_ptr, x, z)
-            }
+            unsafe { cubiomes_get_approx_height(self.generator_ptr, x, z) }
         }
     }
-    
+
     impl Drop for NativeCubiomesGenerator {
         fn drop(&mut self) {
             unsafe {
@@ -573,7 +607,11 @@ mod tests {
         assert_ne!(b_ow, BiomeID::Unknown);
 
         let height = gen_ow.get_surface_height(0, 0);
-        assert!(height >= -64 && height <= 320, "1.21 world height must be within [-64, 320], got {}", height);
+        assert!(
+            height >= -64 && height <= 320,
+            "1.21 world height must be within [-64, 320], got {}",
+            height
+        );
 
         let gen_nether = BiomeGenerator::new(1234567, Dimension::Nether);
         let b_nether = gen_nether.get_biome_at(0, 64, 0);
@@ -593,6 +631,13 @@ mod tests {
         // Witch hut requires swamp
         let b = gen.get_biome_at(100, 64, 100);
         let is_swamp = b == BiomeID::Swamp;
-        assert_eq!(gen.is_valid_structure_biome(100, 100, crate::features::structures::StructureKind::WitchHut), is_swamp);
+        assert_eq!(
+            gen.is_valid_structure_biome(
+                100,
+                100,
+                crate::features::structures::StructureKind::WitchHut
+            ),
+            is_swamp
+        );
     }
 }

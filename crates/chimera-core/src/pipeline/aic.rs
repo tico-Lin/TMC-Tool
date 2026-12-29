@@ -6,16 +6,16 @@
 //! - Stage I: Infrastructure Physics, Pack Spawning LC Heights, Mob-Cap Suppression, & Nether Transit
 //! - Stage C: Comprehensive Autonomous Total Scoring, Synergy Multiplier, & Tier Grading
 
-use serde::{Deserialize, Serialize};
 use crate::features::geometry::AFK_RADIUS;
-use crate::features::structures::StructureKind;
 use crate::features::pieces::HeuristicFortressApproximator;
-use crate::features::slime::{SlimeGrid, slime_density_map};
-use crate::features::version::GameVersion;
-use crate::features::stronghold::find_highest_eye_stronghold;
+use crate::features::slime::{slime_density_map, SlimeGrid};
 use crate::features::spawn::{estimate_world_spawn_fast, spawn_distance};
-use crate::ipc::{SeedInfoDto, StructureDto, ModuleScoreDto, SlimeHeatmapDto};
+use crate::features::stronghold::find_highest_eye_stronghold;
+use crate::features::structures::StructureKind;
+use crate::features::version::GameVersion;
+use crate::ipc::{ModuleScoreDto, SeedInfoDto, SlimeHeatmapDto, StructureDto};
 use crate::pipeline::compound::has_village_nearby;
+use serde::{Deserialize, Serialize};
 
 /// Autonomous evaluation result generated purely by the AIC algorithm.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -88,18 +88,20 @@ impl AicEngine {
         // -------------------------------------------------------------
         // STAGE 1: Witch Hut Cluster Evaluation (Pack Spawning & MEC)
         // -------------------------------------------------------------
-        let (witch_count, witch_positions, witch_mec, witch_center) = 
+        let (witch_count, witch_positions, witch_mec, witch_center) =
             self.find_optimal_cluster(seed48, StructureKind::WitchHut);
 
         if witch_count > 0 {
             distinct_farm_types.push("WitchHut");
             // Production exponent: 1->1, 2->2.5, 3->6.25, 4->16.0 (TMC exponential value of multi-huts)
             let base_output = 160.0 * 2.5f64.powi(witch_count as i32 - 1);
-            
+
             // Geometric compactness efficiency: closer huts allow tighter player standing radius
-            let geom_eff = ((self.config.max_afk_radius - witch_mec).max(0.0) / self.config.max_afk_radius).powf(1.1);
+            let geom_eff = ((self.config.max_afk_radius - witch_mec).max(0.0)
+                / self.config.max_afk_radius)
+                .powf(1.1);
             let geom_factor = 0.75 + 0.25 * geom_eff;
-            
+
             // Pack spawn height efficiency: sea level Y=64 gets 1.0; low swamp water Y=62 gets bonus
             let avg_y = 64i32; // Standard swamp sea level
             let height_bonus = 1.0 + (64 - avg_y).max(0) as f64 * 0.05;
@@ -114,7 +116,12 @@ impl AicEngine {
                     z: *pz,
                     y: Some(avg_y),
                     count: Some(witch_count),
-                    details: Some(format!("Hut {} of {} (MEC 半徑: {:.1}m)", i + 1, witch_count, witch_mec)),
+                    details: Some(format!(
+                        "Hut {} of {} (MEC 半徑: {:.1}m)",
+                        i + 1,
+                        witch_count,
+                        witch_mec
+                    )),
                 });
             }
 
@@ -122,20 +129,28 @@ impl AicEngine {
                 module_type: "WitchHutCluster".into(),
                 raw_value: witch_count as f64,
                 weighted_score: score,
-                details: format!("{}-連女巫小屋聚落 (MEC={:.1}m, 物理生怪效率={:.2}x)", witch_count, witch_mec, geom_factor * height_bonus),
+                details: format!(
+                    "{}-連女巫小屋聚落 (MEC={:.1}m, 物理生怪效率={:.2}x)",
+                    witch_count,
+                    witch_mec,
+                    geom_factor * height_bonus
+                ),
             });
         }
 
         // -------------------------------------------------------------
         // STAGE 2: Ocean Monument Cluster Evaluation
         // -------------------------------------------------------------
-        let (monument_count, monument_positions, monument_mec, _monument_center) = 
+        let (monument_count, monument_positions, monument_mec, _monument_center) =
             self.find_optimal_cluster(seed48, StructureKind::OceanMonument);
 
         if monument_count > 0 {
             distinct_farm_types.push("OceanMonument");
             let base_output = 140.0 * 2.4f64.powi(monument_count as i32 - 1);
-            let geom_factor = 0.8 + 0.2 * ((self.config.max_afk_radius - monument_mec).max(0.0) / self.config.max_afk_radius);
+            let geom_factor = 0.8
+                + 0.2
+                    * ((self.config.max_afk_radius - monument_mec).max(0.0)
+                        / self.config.max_afk_radius);
             let score = base_output * geom_factor;
             base_total_score += score;
 
@@ -146,7 +161,12 @@ impl AicEngine {
                     z: *pz,
                     y: Some(64),
                     count: Some(monument_count),
-                    details: Some(format!("Monument {} of {} (MEC 半徑: {:.1}m)", i + 1, monument_count, monument_mec)),
+                    details: Some(format!(
+                        "Monument {} of {} (MEC 半徑: {:.1}m)",
+                        i + 1,
+                        monument_count,
+                        monument_mec
+                    )),
                 });
             }
 
@@ -154,18 +174,22 @@ impl AicEngine {
                 module_type: "OceanMonumentCluster".into(),
                 raw_value: monument_count as f64,
                 weighted_score: score,
-                details: format!("{}-連海底神殿 (MEC={:.1}m, 守衛者產能評分={:.1})", monument_count, monument_mec, score),
+                details: format!(
+                    "{}-連海底神殿 (MEC={:.1}m, 守衛者產能評分={:.1})",
+                    monument_count, monument_mec, score
+                ),
             });
         }
 
         // -------------------------------------------------------------
         // STAGE 3: Pillager Outpost (Village Interference Clearance)
         // -------------------------------------------------------------
-        let (_outpost_count, outpost_positions, _outpost_mec, _outpost_center) = 
+        let (_outpost_count, outpost_positions, _outpost_mec, _outpost_center) =
             self.find_optimal_cluster(seed48, StructureKind::PillagerOutpost);
 
         // Filter outposts with natural village collision within 160m (10 chunks)
-        let valid_outposts: Vec<(i64, i64)> = outpost_positions.into_iter()
+        let valid_outposts: Vec<(i64, i64)> = outpost_positions
+            .into_iter()
             .filter(|(px, pz)| !has_village_nearby(seed48, (*px >> 4) as i32, (*pz >> 4) as i32))
             .collect();
 
@@ -183,7 +207,11 @@ impl AicEngine {
                     z: *pz,
                     y: Some(72),
                     count: Some(count),
-                    details: Some(format!("前哨站 {} of {} (已排除天然村莊干擾)", i + 1, count)),
+                    details: Some(format!(
+                        "前哨站 {} of {} (已排除天然村莊干擾)",
+                        i + 1,
+                        count
+                    )),
                 });
             }
 
@@ -204,7 +232,7 @@ impl AicEngine {
         if crossroads >= 2 {
             distinct_farm_types.push("NetherFortress");
             // Biome suppression bonus: Soul Sand Valley has low hostile cap, elevating wither skeleton spawns
-            let ssv_bonus = 1.6f64; 
+            let ssv_bonus = 1.6f64;
             let base_output = (crossroads as f64).powf(1.4) * 35.0;
             let score = base_output * ssv_bonus;
             base_total_score += score;
@@ -215,14 +243,20 @@ impl AicEngine {
                 z: 8,
                 y: Some(64),
                 count: Some(crossroads),
-                details: Some(format!("{} 個凋靈骷髏生成十字路口 [Nether Fortress]", crossroads)),
+                details: Some(format!(
+                    "{} 個凋靈骷髏生成十字路口 [Nether Fortress]",
+                    crossroads
+                )),
             });
 
             score_breakdown.push(ModuleScoreDto {
                 module_type: "FortressCrossroads".into(),
                 raw_value: crossroads as f64,
                 weighted_score: score,
-                details: format!("{} 個交叉路口堡壘 (SSV 刷怪上限抑制加成={:.1}x)", crossroads, ssv_bonus),
+                details: format!(
+                    "{} 個交叉路口堡壘 (SSV 刷怪上限抑制加成={:.1}x)",
+                    crossroads, ssv_bonus
+                ),
             });
         }
 
@@ -244,7 +278,11 @@ impl AicEngine {
                     details: Some(format!(
                         "{} 個烈焰人刷怪籠 [Blaze Spawner]{}",
                         blaze_spawners,
-                        if !duals.is_empty() { " (具備單一掛機點雙刷怪籠!)" } else { "" }
+                        if !duals.is_empty() {
+                            " (具備單一掛機點雙刷怪籠!)"
+                        } else {
+                            ""
+                        }
                     )),
                 });
             }
@@ -256,7 +294,11 @@ impl AicEngine {
                 details: format!(
                     "{} 個烈焰人刷怪籠{}",
                     blaze_spawners,
-                    if !duals.is_empty() { " (雙刷怪籠有效距離加成 1.5x)" } else { "" }
+                    if !duals.is_empty() {
+                        " (雙刷怪籠有效距離加成 1.5x)"
+                    } else {
+                        ""
+                    }
                 ),
             });
         }
@@ -297,13 +339,25 @@ impl AicEngine {
         let spawn_est = estimate_world_spawn_fast(seed, self.config.version);
         let scx = (spawn_est.x >> 4) as i32;
         let scz = (spawn_est.z >> 4) as i32;
-        let dungeons = crate::features::dungeon::scan_region_dungeons(seed, self.config.version, scx - 2, scz - 2, 5, 5);
+        let dungeons = crate::features::dungeon::scan_region_dungeons(
+            seed,
+            self.config.version,
+            scx - 2,
+            scz - 2,
+            5,
+            5,
+        );
         let clusters = crate::features::dungeon::find_spawner_clusters(&dungeons, 16.0, &[], 2);
         if let Some(best) = clusters.first() {
             distinct_farm_types.push("MultiSpawner");
             let spawner_score = (best.count as f64).powf(1.6) * 30.0;
             base_total_score += spawner_score;
-            let mob_types = best.dungeons.iter().map(|d| d.mob.name()).collect::<Vec<_>>().join("+");
+            let mob_types = best
+                .dungeons
+                .iter()
+                .map(|d| d.mob.name())
+                .collect::<Vec<_>>()
+                .join("+");
 
             structures.push(StructureDto {
                 kind: "multi_spawner".into(),
@@ -341,13 +395,19 @@ impl AicEngine {
                     z: sh.block_z,
                     y: Some(32),
                     count: Some(eyes),
-                    details: Some(format!("天然要塞傳送門: {}/12 顆終界之眼預填 (環 {}, 距起點 {:.0}m)", eyes, sh.ring, sh.distance_from_origin)),
+                    details: Some(format!(
+                        "天然要塞傳送門: {}/12 顆終界之眼預填 (環 {}, 距起點 {:.0}m)",
+                        eyes, sh.ring, sh.distance_from_origin
+                    )),
                 });
                 score_breakdown.push(ModuleScoreDto {
                     module_type: "TwelveEyePortal".into(),
                     raw_value: eyes as f64,
                     weighted_score: portal_score,
-                    details: format!("天然要塞傳送門: {}/12 顆終界之眼預填 (環 {}, 距起點 {:.0}m)", eyes, sh.ring, sh.distance_from_origin),
+                    details: format!(
+                        "天然要塞傳送門: {}/12 顆終界之眼預填 (環 {}, 距起點 {:.0}m)",
+                        eyes, sh.ring, sh.distance_from_origin
+                    ),
                 });
             }
         }
@@ -371,7 +431,8 @@ impl AicEngine {
         let nether_hub = (primary_center.0 / 8, primary_center.1 / 8);
 
         // Smooth Sigmoid decay: negligible friction under 250 Nether blocks (~2000 OW blocks)
-        let logistics_factor = (1.0 / (1.0 + ((nether_dist - 250.0) / 80.0).exp())).clamp(0.40, 1.0);
+        let logistics_factor =
+            (1.0 / (1.0 + ((nether_dist - 250.0) / 80.0).exp())).clamp(0.40, 1.0);
 
         let final_total_score = base_total_score * synergy_multiplier * logistics_factor;
 
@@ -439,31 +500,52 @@ impl AicEngine {
         kind: StructureKind,
     ) -> (u32, Vec<(i64, i64)>, f64, (i64, i64)) {
         let res = crate::features::structures::find_structure_cluster(
-            seed48, kind, self.config.version, self.config.scan_radius_regions, self.config.max_afk_radius,
+            seed48,
+            kind,
+            self.config.version,
+            self.config.scan_radius_regions,
+            self.config.max_afk_radius,
         );
         if res.count == 0 {
             return (0, Vec::new(), 0.0, (0, 0));
         }
-        let biome_gen = crate::features::biome::BiomeGenerator::new_with_version(seed48, crate::features::biome::Dimension::Overworld, self.config.version);
-        let valid_positions: Vec<(i64, i64)> = res.positions.into_iter()
+        let biome_gen = crate::features::biome::BiomeGenerator::new_with_version(
+            seed48,
+            crate::features::biome::Dimension::Overworld,
+            self.config.version,
+        );
+        let valid_positions: Vec<(i64, i64)> = res
+            .positions
+            .into_iter()
             .filter(|&(px, pz)| biome_gen.is_valid_structure_biome(px as i32, pz as i32, kind))
             .collect();
         if valid_positions.is_empty() {
             return (0, Vec::new(), 0.0, (0, 0));
         }
-        let pts: Vec<crate::features::geometry::Point> = valid_positions.iter()
+        let pts: Vec<crate::features::geometry::Point> = valid_positions
+            .iter()
             .map(|&(x, z)| crate::features::geometry::Point::new(x as f64, z as f64))
             .collect();
         if let Some(c) = crate::features::geometry::minimum_enclosing_circle(&pts) {
             if c.radius <= self.config.max_afk_radius {
-                return (valid_positions.len() as u32, valid_positions, c.radius, (c.center.x.round() as i64, c.center.z.round() as i64));
+                return (
+                    valid_positions.len() as u32,
+                    valid_positions,
+                    c.radius,
+                    (c.center.x.round() as i64, c.center.z.round() as i64),
+                );
             }
         }
         (0, Vec::new(), 0.0, (0, 0))
     }
 
     /// Generates a 32x32 chunk Slime bitmap centered at the given block coordinate.
-    fn generate_slime_heatmap(&self, world_seed: i64, center_x: i64, center_z: i64) -> Option<SlimeHeatmapDto> {
+    fn generate_slime_heatmap(
+        &self,
+        world_seed: i64,
+        center_x: i64,
+        center_z: i64,
+    ) -> Option<SlimeHeatmapDto> {
         crate::features::slime::generate_slime_heatmap(world_seed, center_x, center_z)
     }
 }

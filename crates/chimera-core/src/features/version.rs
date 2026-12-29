@@ -27,12 +27,20 @@ impl GameVersion {
 
     /// The lowest world coordinate for this version (Bedrock bottom)
     pub fn min_y(&self) -> i32 {
-        if self.supports_deep_world() { -64 } else { 0 }
+        if self.supports_deep_world() {
+            -64
+        } else {
+            0
+        }
     }
 
     /// The highest building height for this version
     pub fn max_y(&self) -> i32 {
-        if self.supports_deep_world() { 320 } else { 256 }
+        if self.supports_deep_world() {
+            320
+        } else {
+            256
+        }
     }
 
     /// Overworld standard sea level (Y=64 in 1.12-1.17, Y=63/64 in 1.18+)
@@ -42,17 +50,26 @@ impl GameVersion {
 
     /// Minimum bedrock floor level (for maximum spawning efficiency calculation)
     pub fn bedrock_y(&self) -> i32 {
-        if self.supports_deep_world() { -64 } else { 0 }
+        if self.supports_deep_world() {
+            -64
+        } else {
+            0
+        }
     }
 
-    pub fn get_structure_spacing(&self, structure: crate::features::structures::StructureKind) -> Option<(u32, u32)> {
+    pub fn get_structure_spacing(
+        &self,
+        structure: crate::features::structures::StructureKind,
+    ) -> Option<(u32, u32)> {
         crate::features::structures::get_structure_config(structure, *self)
             .map(|c| (c.spacing, c.separation))
     }
 
-    pub fn get_structure_salt(&self, structure: crate::features::structures::StructureKind) -> Option<u64> {
-        crate::features::structures::get_structure_config(structure, *self)
-            .map(|c| c.salt)
+    pub fn get_structure_salt(
+        &self,
+        structure: crate::features::structures::StructureKind,
+    ) -> Option<u64> {
+        crate::features::structures::get_structure_config(structure, *self).map(|c| c.salt)
     }
 
     pub fn to_cubiomes_version(&self) -> i32 {

@@ -231,7 +231,10 @@ pub fn render_biome_tile(
                     rgba.as_mut_ptr(),
                 );
                 if ret != 0 {
-                    return Err(format!("cubiomes_render_biome_tile failed with code {}", ret));
+                    return Err(format!(
+                        "cubiomes_render_biome_tile failed with code {}",
+                        ret
+                    ));
                 }
             }
             Ok(())
@@ -267,17 +270,15 @@ pub fn get_biome_info(
         let mc = parse_mc_version(version_str);
         let dim = parse_dimension(dim_str);
 
-        let (id, key) = with_generator(mc, dim, seed as u64, |g| {
-            unsafe {
-                let id = cubiomes_get_biome_at(g, 1, x, 64, z);
-                let name_ptr = cubiomes_get_biome_name(mc, id);
-                let key = if !name_ptr.is_null() {
-                    CStr::from_ptr(name_ptr).to_string_lossy().to_string()
-                } else {
-                    "unknown".to_string()
-                };
-                Ok((id, key))
-            }
+        let (id, key) = with_generator(mc, dim, seed as u64, |g| unsafe {
+            let id = cubiomes_get_biome_at(g, 1, x, 64, z);
+            let name_ptr = cubiomes_get_biome_name(mc, id);
+            let key = if !name_ptr.is_null() {
+                CStr::from_ptr(name_ptr).to_string_lossy().to_string()
+            } else {
+                "unknown".to_string()
+            };
+            Ok((id, key))
         })?;
 
         Ok(BiomeReport {
@@ -306,16 +307,14 @@ pub fn get_world_spawn(seed: i64, version_str: &str) -> Result<[i32; 2], String>
     #[cfg(feature = "cubiomes-native")]
     {
         let mc = parse_mc_version(version_str);
-        with_generator(mc, 0, seed as u64, |g| {
-            unsafe {
-                let mut sx = 0i32;
-                let mut sz = 0i32;
-                let ret = cubiomes_get_world_spawn(g, &mut sx, &mut sz);
-                if ret == 0 {
-                    Ok([sx, sz])
-                } else {
-                    Ok([0, 0])
-                }
+        with_generator(mc, 0, seed as u64, |g| unsafe {
+            let mut sx = 0i32;
+            let mut sz = 0i32;
+            let ret = cubiomes_get_world_spawn(g, &mut sx, &mut sz);
+            if ret == 0 {
+                Ok([sx, sz])
+            } else {
+                Ok([0, 0])
             }
         })
     }
@@ -349,7 +348,12 @@ pub fn find_structures_in_bounds(
         let kinds_map: &[(&str, i32, &str, &str)] = &[
             ("village", 5, "村莊 (Village)", "🏘️"),
             ("witch_hut", 3, "女巫小屋 (Witch Hut)", "🧙‍♀️"),
-            ("pillager_outpost", 10, "掠奪者前哨站 (Pillager Outpost)", "🏹"),
+            (
+                "pillager_outpost",
+                10,
+                "掠奪者前哨站 (Pillager Outpost)",
+                "🏹",
+            ),
             ("ocean_monument", 8, "海底神殿 (Ocean Monument)", "🏛️"),
             ("mansion", 9, "林地府邸 (Woodland Mansion)", "🏰"),
             ("desert_pyramid", 1, "沙漠神殿 (Desert Pyramid)", "🏜️"),
@@ -400,23 +404,21 @@ pub fn find_structures_in_bounds(
             z: 0,
         });
 
-        let found_count = with_generator(mc, dim, seed as u64, |g| {
-            unsafe {
-                let count = cubiomes_find_structures_in_bounds(
-                    g,
-                    mc,
-                    seed as u64,
-                    min_x,
-                    max_x,
-                    min_z,
-                    max_z,
-                    type_ids.as_ptr(),
-                    type_ids.len() as i32,
-                    buffer.as_mut_ptr(),
-                    MAX_RESULTS as i32,
-                );
-                Ok(count)
-            }
+        let found_count = with_generator(mc, dim, seed as u64, |g| unsafe {
+            let count = cubiomes_find_structures_in_bounds(
+                g,
+                mc,
+                seed as u64,
+                min_x,
+                max_x,
+                min_z,
+                max_z,
+                type_ids.as_ptr(),
+                type_ids.len() as i32,
+                buffer.as_mut_ptr(),
+                MAX_RESULTS as i32,
+            );
+            Ok(count)
         })?;
 
         let mut markers = Vec::new();
@@ -425,8 +427,14 @@ pub fn find_structures_in_bounds(
         for p in &buffer[..valid_n] {
             let (kind, name, icon) = if p.struct_type == -1 {
                 ("stronghold", "天然要塞 (Stronghold)", "🗝️")
-            } else if let Some(&(_, _, n, ic)) = kinds_map.iter().find(|(_, id, _, _)| *id == p.struct_type) {
-                let k = kinds_map.iter().find(|(_, id, _, _)| *id == p.struct_type).unwrap().0;
+            } else if let Some(&(_, _, n, ic)) =
+                kinds_map.iter().find(|(_, id, _, _)| *id == p.struct_type)
+            {
+                let k = kinds_map
+                    .iter()
+                    .find(|(_, id, _, _)| *id == p.struct_type)
+                    .unwrap()
+                    .0;
                 (k, n, ic)
             } else {
                 ("structure", "結構 (Structure)", "📍")
@@ -447,7 +455,16 @@ pub fn find_structures_in_bounds(
     }
     #[cfg(not(feature = "cubiomes-native"))]
     {
-        let _ = (seed, version_str, dim_str, min_x, max_x, min_z, max_z, filter);
+        let _ = (
+            seed,
+            version_str,
+            dim_str,
+            min_x,
+            max_x,
+            min_z,
+            max_z,
+            filter,
+        );
         Ok(Vec::new())
     }
 }
@@ -489,7 +506,10 @@ mod tests {
         );
         assert!(res.is_ok());
         let structs = res.unwrap();
-        assert!(!structs.is_empty(), "Should find structures in -2000..2000 area");
+        assert!(
+            !structs.is_empty(),
+            "Should find structures in -2000..2000 area"
+        );
         let has_witch = structs.iter().any(|s| s.kind == "witch_hut");
         assert!(has_witch, "Should find witch hut in 95701492956686685");
     }

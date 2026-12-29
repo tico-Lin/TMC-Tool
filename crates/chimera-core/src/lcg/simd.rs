@@ -1,9 +1,9 @@
 //! SIMD-vectorised LCG stepping (AVX-512 8-lane batch, AVX2 4-lane batch, and scalar fallback).
 
 #[cfg(target_arch = "x86_64")]
-pub use avx512::step_seeds_avx512;
-#[cfg(target_arch = "x86_64")]
 pub use avx2::step_seeds_avx2;
+#[cfg(target_arch = "x86_64")]
+pub use avx512::step_seeds_avx512;
 pub use scalar::step_seeds_scalar;
 
 /// Steps a slice of 48-bit Java LCG seeds forward by 1 iteration.
@@ -34,8 +34,8 @@ pub fn step_seeds_k(seeds: &mut [u64], k: u64) {
         return;
     }
 
-    use crate::lcg::constants::{A, C};
     use crate::lcg::advance::affine_pow;
+    use crate::lcg::constants::{A, C};
     let (ak, ck) = affine_pow(A, C, k);
 
     #[cfg(target_arch = "x86_64")]
@@ -78,8 +78,8 @@ pub mod scalar {
 
 #[cfg(target_arch = "x86_64")]
 pub mod avx2 {
-    use std::arch::x86_64::*;
     use crate::lcg::constants::{A, C, MASK};
+    use std::arch::x86_64::*;
 
     #[target_feature(enable = "avx2")]
     pub unsafe fn step_seeds_avx2(seeds: &mut [u64]) {
@@ -107,10 +107,7 @@ pub mod avx2 {
             let term2 = _mm256_slli_epi64(term2_lo, 32);
             let term3_lo = _mm256_mul_epu32(vstate, va_hi);
             let term3 = _mm256_slli_epi64(term3_lo, 32);
-            let sum = _mm256_add_epi64(
-                _mm256_add_epi64(_mm256_add_epi64(term1, term2), term3),
-                vc,
-            );
+            let sum = _mm256_add_epi64(_mm256_add_epi64(_mm256_add_epi64(term1, term2), term3), vc);
             let result = _mm256_and_si256(sum, vmask);
             _mm256_storeu_si256(chunk.as_mut_ptr() as *mut __m256i, result);
             i += 4;
@@ -143,8 +140,8 @@ pub mod avx2 {
 
 #[cfg(target_arch = "x86_64")]
 pub mod avx512 {
-    use std::arch::x86_64::*;
     use crate::lcg::constants::{A, C, MASK};
+    use std::arch::x86_64::*;
 
     /// 8-lane 512-bit vectorised LCG step using native hardware 64-bit integer multiplier.
     #[target_feature(enable = "avx512f,avx512dq")]
@@ -241,9 +238,7 @@ mod tests {
 
     #[test]
     fn dispatch_step_seeds_correctness() {
-        let init: Vec<u64> = (0u64..32)
-            .map(|i| (i * 0xDEAD_BEEF + 7) & MASK)
-            .collect();
+        let init: Vec<u64> = (0u64..32).map(|i| (i * 0xDEAD_BEEF + 7) & MASK).collect();
         let e = manual_step(&init);
         let mut s = init;
         step_seeds(&mut s);
@@ -254,9 +249,7 @@ mod tests {
     fn dispatch_step_seeds_k_correctness() {
         use crate::lcg::advance::lcg_advance_k;
         for k in [0, 1, 5, 20, 1000] {
-            let init: Vec<u64> = (0u64..32)
-                .map(|i| (i * 0xDEAD_BEEF + 7) & MASK)
-                .collect();
+            let init: Vec<u64> = (0u64..32).map(|i| (i * 0xDEAD_BEEF + 7) & MASK).collect();
             let expected: Vec<u64> = init.iter().map(|&s| lcg_advance_k(s, k)).collect();
             let mut s = init;
             step_seeds_k(&mut s, k);

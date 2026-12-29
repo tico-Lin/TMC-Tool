@@ -47,7 +47,13 @@ pub struct SlimeGrid {
 
 impl SlimeGrid {
     #[must_use]
-    pub fn new(world_seed: i64, origin_cx: i32, origin_cz: i32, width: usize, height: usize) -> Self {
+    pub fn new(
+        world_seed: i64,
+        origin_cx: i32,
+        origin_cz: i32,
+        width: usize,
+        height: usize,
+    ) -> Self {
         let mut cells = Vec::with_capacity(width * height);
         for dz in 0..height {
             for dx in 0..width {
@@ -58,7 +64,13 @@ impl SlimeGrid {
                 ));
             }
         }
-        Self { origin_cx, origin_cz, width, height, cells }
+        Self {
+            origin_cx,
+            origin_cz,
+            width,
+            height,
+            cells,
+        }
     }
 
     #[inline]
@@ -96,23 +108,23 @@ impl DensityMap {
         self.scores.iter().copied().max().unwrap_or(0)
     }
 
-    pub fn hotspots_above(
-        &self,
-        threshold: u32,
-    ) -> impl Iterator<Item = (i32, i32, u32)> + '_ {
-        self.scores.iter().enumerate().filter_map(move |(idx, &score)| {
-            if score >= threshold {
-                let dz = idx / self.out_width;
-                let dx = idx % self.out_width;
-                Some((
-                    self.origin_cx + dx as i32,
-                    self.origin_cz + dz as i32,
-                    score,
-                ))
-            } else {
-                None
-            }
-        })
+    pub fn hotspots_above(&self, threshold: u32) -> impl Iterator<Item = (i32, i32, u32)> + '_ {
+        self.scores
+            .iter()
+            .enumerate()
+            .filter_map(move |(idx, &score)| {
+                if score >= threshold {
+                    let dz = idx / self.out_width;
+                    let dx = idx % self.out_width;
+                    Some((
+                        self.origin_cx + dx as i32,
+                        self.origin_cz + dz as i32,
+                        score,
+                    ))
+                } else {
+                    None
+                }
+            })
     }
 }
 
@@ -144,8 +156,16 @@ pub fn slime_density_map(grid: &SlimeGrid, window_w: usize, window_h: usize) -> 
 
             let br = integral[z1 * w + x1];
             let bl = if dx > 0 { integral[z1 * w + dx - 1] } else { 0 };
-            let tr = if dz > 0 { integral[(dz - 1) * w + x1] } else { 0 };
-            let tl = if dx > 0 && dz > 0 { integral[(dz - 1) * w + dx - 1] } else { 0 };
+            let tr = if dz > 0 {
+                integral[(dz - 1) * w + x1]
+            } else {
+                0
+            };
+            let tl = if dx > 0 && dz > 0 {
+                integral[(dz - 1) * w + dx - 1]
+            } else {
+                0
+            };
 
             scores.push(br + tl - bl - tr);
         }
@@ -218,7 +238,11 @@ pub fn find_slime_clusters(
 
 /// Generates a 32x32 chunk Slime heatmap centered around the given block coordinate.
 #[must_use]
-pub fn generate_slime_heatmap(world_seed: i64, center_x: i64, center_z: i64) -> Option<crate::ipc::SlimeHeatmapDto> {
+pub fn generate_slime_heatmap(
+    world_seed: i64,
+    center_x: i64,
+    center_z: i64,
+) -> Option<crate::ipc::SlimeHeatmapDto> {
     let center_cx = (center_x >> 4) as i32;
     let center_cz = (center_z >> 4) as i32;
     let width = 32usize;
@@ -252,25 +276,37 @@ mod tests {
     use super::*;
 
     const SEED0_KNOWN_SLIME: &[(i32, i32, bool)] = &[
-        (0, 0, false), (1, 0, false), (-20, -19, true), (-20, -4, true), (-19, -5, true),
-        (5, 5, false), (-19, 5, true),
+        (0, 0, false),
+        (1, 0, false),
+        (-20, -19, true),
+        (-20, -4, true),
+        (-19, -5, true),
+        (5, 5, false),
+        (-19, 5, true),
     ];
 
     #[test]
     fn is_slime_chunk_seed0_known_values() {
         for &(cx, cz, expected) in SEED0_KNOWN_SLIME {
-            assert_eq!(is_slime_chunk(0, cx, cz), expected, "seed=0, chunk=({cx},{cz})");
+            assert_eq!(
+                is_slime_chunk(0, cx, cz),
+                expected,
+                "seed=0, chunk=({cx},{cz})"
+            );
         }
     }
 
-    const SEED12345_KNOWN_SLIME: &[(i32, i32, bool)] = &[
-        (0, 0, false), (1, 1, false), (8, 8, false), (-8, -8, false),
-    ];
+    const SEED12345_KNOWN_SLIME: &[(i32, i32, bool)] =
+        &[(0, 0, false), (1, 1, false), (8, 8, false), (-8, -8, false)];
 
     #[test]
     fn is_slime_chunk_seed12345_spot_checks() {
         for &(cx, cz, expected) in SEED12345_KNOWN_SLIME {
-            assert_eq!(is_slime_chunk(12345, cx, cz), expected, "seed=12345, chunk=({cx},{cz})");
+            assert_eq!(
+                is_slime_chunk(12345, cx, cz),
+                expected,
+                "seed=12345, chunk=({cx},{cz})"
+            );
         }
     }
 
@@ -278,8 +314,10 @@ mod tests {
     fn is_slime_chunk_probability_approximately_10_percent() {
         let seed = 42i64;
         let total = 10_000;
-        let count: u32 = (0..100i32).flat_map(|cx| (0..100i32).map(move |cz| (cx, cz)))
-            .map(|(cx, cz)| is_slime_chunk(seed, cx, cz) as u32).sum();
+        let count: u32 = (0..100i32)
+            .flat_map(|cx| (0..100i32).map(move |cz| (cx, cz)))
+            .map(|(cx, cz)| is_slime_chunk(seed, cx, cz) as u32)
+            .sum();
         let fraction = count as f64 / total as f64;
         assert!((0.07..0.13).contains(&fraction));
     }
@@ -291,10 +329,15 @@ mod tests {
         let mut found_non_slime = false;
         for cx in -20..20i32 {
             for cz in -20..20i32 {
-                if is_slime_chunk(seed, cx, cz) { found_slime = true; } else { found_non_slime = true; }
+                if is_slime_chunk(seed, cx, cz) {
+                    found_slime = true;
+                } else {
+                    found_non_slime = true;
+                }
             }
         }
-        assert!(found_slime); assert!(found_non_slime);
+        assert!(found_slime);
+        assert!(found_non_slime);
     }
 
     #[test]
@@ -303,7 +346,8 @@ mod tests {
         let grid = SlimeGrid::new(seed, -5, -5, 10, 10);
         for dz in 0..10usize {
             for dx in 0..10usize {
-                let cx = -5 + dx as i32; let cz = -5 + dz as i32;
+                let cx = -5 + dx as i32;
+                let cz = -5 + dz as i32;
                 assert_eq!(grid.get(cx, cz), Some(is_slime_chunk(seed, cx, cz)));
             }
         }
@@ -316,8 +360,12 @@ mod tests {
         let density = slime_density_map(&grid, 3, 3);
         for dz in 0..density.out_height {
             for dx in 0..density.out_width {
-                let expected: u32 = (0..3usize).flat_map(|wz| (0..3usize).map(move |wx| (wx, wz)))
-                    .map(|(wx, wz)| is_slime_chunk(seed, dx as i32 + wx as i32, dz as i32 + wz as i32) as u32).sum();
+                let expected: u32 = (0..3usize)
+                    .flat_map(|wz| (0..3usize).map(move |wx| (wx, wz)))
+                    .map(|(wx, wz)| {
+                        is_slime_chunk(seed, dx as i32 + wx as i32, dz as i32 + wz as i32) as u32
+                    })
+                    .sum();
                 let got = density.scores[dz * density.out_width + dx];
                 assert_eq!(got, expected);
             }

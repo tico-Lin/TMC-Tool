@@ -15,10 +15,10 @@
 //! Because Java's PRNG (`java.util.Random`) stores only 48 bits of state,
 //! the initial chunk positions of strongholds depend solely on the 48-bit structure seed!
 
+use crate::features::version::GameVersion;
+use crate::lcg::JavaRng;
 use serde::{Deserialize, Serialize};
 use std::f64::consts::TAU;
-use crate::lcg::JavaRng;
-use crate::features::version::GameVersion;
 
 /// Number of strongholds in each of the 8 concentric rings (1.9+).
 pub const STRONGHOLD_RING_COUNTS: [usize; 8] = [3, 6, 10, 15, 21, 28, 36, 9];
@@ -52,9 +52,11 @@ pub struct StrongholdLocation {
 pub fn get_strongholds(seed: i64, version: GameVersion, limit: usize) -> Vec<StrongholdLocation> {
     let mut rng = JavaRng::from_seed(seed);
     let target_count = match version {
-        GameVersion::V1_12_2 | GameVersion::V1_16_5 | GameVersion::V1_18_2 | GameVersion::V1_20_4 | GameVersion::V1_21 => {
-            limit.min(TOTAL_STRONGHOLDS)
-        }
+        GameVersion::V1_12_2
+        | GameVersion::V1_16_5
+        | GameVersion::V1_18_2
+        | GameVersion::V1_20_4
+        | GameVersion::V1_21 => limit.min(TOTAL_STRONGHOLDS),
     };
 
     if target_count == 0 {
@@ -133,7 +135,8 @@ pub fn estimate_portal_eyes(seed: i64, stronghold: &StrongholdLocation) -> u32 {
     let b = rng.next_long() | 1;
     let chunk_seed = ((stronghold.chunk_x as i64).wrapping_mul(a)
         ^ (stronghold.chunk_z as i64).wrapping_mul(b)
-        ^ seed) & (crate::lcg::constants::MASK as i64);
+        ^ seed)
+        & (crate::lcg::constants::MASK as i64);
 
     let mut piece_rng = JavaRng::from_seed(chunk_seed);
     let mut eyes = 0u32;
@@ -190,8 +193,11 @@ mod tests {
         for sh in &shs {
             assert_eq!(sh.ring, 0);
             // Distance should be roughly in the first ring range (1,280 to 2,816 blocks)
-            assert!(sh.distance_from_origin >= 1200.0 && sh.distance_from_origin <= 2900.0,
-                "Distance {} out of first ring range", sh.distance_from_origin);
+            assert!(
+                sh.distance_from_origin >= 1200.0 && sh.distance_from_origin <= 2900.0,
+                "Distance {} out of first ring range",
+                sh.distance_from_origin
+            );
         }
     }
 

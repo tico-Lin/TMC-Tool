@@ -6,10 +6,10 @@
 //! and identifies Multi-Spawner Clusters (Dual, Triple, and Quad Spawners) that can be
 //! simultaneously activated from a single player AFK sphere.
 
-use serde::{Deserialize, Serialize};
-use crate::lcg::JavaRng;
-use crate::lcg::constants::MASK;
 use crate::features::version::GameVersion;
+use crate::lcg::constants::MASK;
+use crate::lcg::JavaRng;
+use serde::{Deserialize, Serialize};
 
 /// Mob types spawned by dungeon monster rooms in vanilla Minecraft.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -64,14 +64,18 @@ pub struct SpawnerCluster {
 /// - Y is chosen uniformly across the underground height range.
 /// - Mob roll: 0 -> Skeleton (25%), 1 or 2 -> Zombie (50%), 3 -> Spider (25%).
 #[must_use]
-pub fn get_chunk_dungeons(seed: i64, version: GameVersion, chunk_x: i32, chunk_z: i32) -> Vec<Dungeon> {
+pub fn get_chunk_dungeons(
+    seed: i64,
+    version: GameVersion,
+    chunk_x: i32,
+    chunk_z: i32,
+) -> Vec<Dungeon> {
     let mut rng = JavaRng::from_seed(seed);
     let a = rng.next_long() | 1;
     let b = rng.next_long() | 1;
 
-    let chunk_seed = ((chunk_x as i64).wrapping_mul(a)
-        ^ (chunk_z as i64).wrapping_mul(b)
-        ^ seed) & (MASK as i64);
+    let chunk_seed = ((chunk_x as i64).wrapping_mul(a) ^ (chunk_z as i64).wrapping_mul(b) ^ seed)
+        & (MASK as i64);
 
     let mut decor_rng = JavaRng::from_seed(chunk_seed);
     let mut dungeons = Vec::with_capacity(8);
@@ -331,10 +335,13 @@ mod tests {
         };
 
         let clusters_skel = find_spawner_clusters(&[d1, d2], 16.0, &["skeleton".into()], 2);
-        assert_eq!(clusters_skel.len(), 0, "Zombie should be excluded by filter");
+        assert_eq!(
+            clusters_skel.len(),
+            0,
+            "Zombie should be excluded by filter"
+        );
 
         let clusters_all = find_spawner_clusters(&[d1, d2], 16.0, &[], 2);
         assert_eq!(clusters_all.len(), 1);
     }
 }
-

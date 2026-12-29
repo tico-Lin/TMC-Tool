@@ -4,8 +4,8 @@
 //! Replaces mock heuristics with authentic recursive piece placement, 3D collision resolution,
 //! piece weight tracking, crossroads (Wither Skeleton farm hubs), and MonsterThrone (Blaze Spawners).
 
-use serde::{Deserialize, Serialize};
 use crate::JavaRng;
+use serde::{Deserialize, Serialize};
 
 /// 3D Axis-Aligned Bounding Box (AABB) representing a structural piece in block coordinates.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -22,7 +22,14 @@ impl BoundingBox {
     #[inline(always)]
     #[must_use]
     pub fn new(min_x: i32, min_y: i32, min_z: i32, max_x: i32, max_y: i32, max_z: i32) -> Self {
-        Self { min_x, min_y, min_z, max_x, max_y, max_z }
+        Self {
+            min_x,
+            min_y,
+            min_z,
+            max_x,
+            max_y,
+            max_z,
+        }
     }
 
     /// Checks if this bounding box intersects another in 3D space.
@@ -41,9 +48,12 @@ impl BoundingBox {
     #[inline(always)]
     #[must_use]
     pub fn contains(&self, x: i32, y: i32, z: i32) -> bool {
-        x >= self.min_x && x <= self.max_x
-            && y >= self.min_y && y <= self.max_y
-            && z >= self.min_z && z <= self.max_z
+        x >= self.min_x
+            && x <= self.max_x
+            && y >= self.min_y
+            && y <= self.max_y
+            && z >= self.min_z
+            && z <= self.max_z
     }
 
     /// Calculates the center block coordinates of this bounding box.
@@ -413,10 +423,19 @@ impl NetherFortressGenerator {
             }
 
             let chosen_kind = piece_pool[chosen_idx];
-            let new_box = Self::calculate_piece_box(conn.exit_x, conn.exit_y, conn.exit_z, conn.direction, chosen_kind);
+            let new_box = Self::calculate_piece_box(
+                conn.exit_x,
+                conn.exit_y,
+                conn.exit_z,
+                conn.direction,
+                chosen_kind,
+            );
 
             // 3D Collision Detection
-            let intersects = self.pieces.iter().any(|existing| existing.intersects(&new_box));
+            let intersects = self
+                .pieces
+                .iter()
+                .any(|existing| existing.intersects(&new_box));
 
             if !intersects {
                 // Place piece
@@ -435,7 +454,9 @@ impl NetherFortressGenerator {
                     None => new_box,
                 });
 
-                if chosen_kind == FortressPieceKind::BridgeCrossing || chosen_kind == FortressPieceKind::CorridorCrossing {
+                if chosen_kind == FortressPieceKind::BridgeCrossing
+                    || chosen_kind == FortressPieceKind::CorridorCrossing
+                {
                     self.crossroads_count += 1;
                     self.crossroad_boxes.push(new_box);
                     self.add_crossing_exits(&mut queue, new_box, conn.direction, conn.depth + 1);
@@ -451,15 +472,33 @@ impl NetherFortressGenerator {
                 } else if chosen_kind == FortressPieceKind::CorridorTurnLeft {
                     let next_dir = conn.direction.turn_left();
                     let (ex, ey, ez) = Self::exit_for_box(new_box, next_dir);
-                    queue.push(PendingConnector { exit_x: ex, exit_y: ey, exit_z: ez, direction: next_dir, depth: conn.depth + 1 });
+                    queue.push(PendingConnector {
+                        exit_x: ex,
+                        exit_y: ey,
+                        exit_z: ez,
+                        direction: next_dir,
+                        depth: conn.depth + 1,
+                    });
                 } else if chosen_kind == FortressPieceKind::CorridorTurnRight {
                     let next_dir = conn.direction.turn_right();
                     let (ex, ey, ez) = Self::exit_for_box(new_box, next_dir);
-                    queue.push(PendingConnector { exit_x: ex, exit_y: ey, exit_z: ez, direction: next_dir, depth: conn.depth + 1 });
+                    queue.push(PendingConnector {
+                        exit_x: ex,
+                        exit_y: ey,
+                        exit_z: ez,
+                        direction: next_dir,
+                        depth: conn.depth + 1,
+                    });
                 } else {
                     // Straight / general forward exit
                     let (ex, ey, ez) = Self::exit_for_box(new_box, conn.direction);
-                    queue.push(PendingConnector { exit_x: ex, exit_y: ey, exit_z: ez, direction: conn.direction, depth: conn.depth + 1 });
+                    queue.push(PendingConnector {
+                        exit_x: ex,
+                        exit_y: ey,
+                        exit_z: ez,
+                        direction: conn.direction,
+                        depth: conn.depth + 1,
+                    });
                 }
             }
         }
@@ -470,7 +509,10 @@ impl NetherFortressGenerator {
     /// In vanilla Java Edition, a spawner is active when the player is within 16 blocks Euclidean distance.
     /// Two spawners within 32 blocks of each other can be activated together by standing at their midpoint!
     #[must_use]
-    pub fn find_dual_blaze_spawners(&self, max_distance: f64) -> Vec<(SpawnerLocation, SpawnerLocation, f64, (i64, i64, i64))> {
+    pub fn find_dual_blaze_spawners(
+        &self,
+        max_distance: f64,
+    ) -> Vec<(SpawnerLocation, SpawnerLocation, f64, (i64, i64, i64))> {
         let mut duals = Vec::new();
         let count = self.spawner_locations.len();
         if count < 2 {
@@ -487,7 +529,11 @@ impl NetherFortressGenerator {
                 let dist = (dx * dx + dy * dy + dz * dz).sqrt();
 
                 if dist <= max_distance {
-                    let mid_afk = ((s1.x + s2.x) / 2, ((s1.y + s2.y) / 2) as i64, (s1.z + s2.z) / 2);
+                    let mid_afk = (
+                        (s1.x + s2.x) / 2,
+                        ((s1.y + s2.y) / 2) as i64,
+                        (s1.z + s2.z) / 2,
+                    );
                     duals.push((s1, s2, dist, mid_afk));
                 }
             }
@@ -495,20 +541,44 @@ impl NetherFortressGenerator {
         duals
     }
 
-    fn add_crossing_exits(&self, queue: &mut Vec<PendingConnector>, bb: BoundingBox, dir: Direction, depth: u32) {
+    fn add_crossing_exits(
+        &self,
+        queue: &mut Vec<PendingConnector>,
+        bb: BoundingBox,
+        dir: Direction,
+        depth: u32,
+    ) {
         // Forward
         let (fx, fy, fz) = Self::exit_for_box(bb, dir);
-        queue.push(PendingConnector { exit_x: fx, exit_y: fy, exit_z: fz, direction: dir, depth });
+        queue.push(PendingConnector {
+            exit_x: fx,
+            exit_y: fy,
+            exit_z: fz,
+            direction: dir,
+            depth,
+        });
 
         // Left
         let left_dir = dir.turn_left();
         let (lx, ly, lz) = Self::exit_for_box(bb, left_dir);
-        queue.push(PendingConnector { exit_x: lx, exit_y: ly, exit_z: lz, direction: left_dir, depth });
+        queue.push(PendingConnector {
+            exit_x: lx,
+            exit_y: ly,
+            exit_z: lz,
+            direction: left_dir,
+            depth,
+        });
 
         // Right
         let right_dir = dir.turn_right();
         let (rx, ry, rz) = Self::exit_for_box(bb, right_dir);
-        queue.push(PendingConnector { exit_x: rx, exit_y: ry, exit_z: rz, direction: right_dir, depth });
+        queue.push(PendingConnector {
+            exit_x: rx,
+            exit_y: ry,
+            exit_z: rz,
+            direction: right_dir,
+            depth,
+        });
     }
 
     fn exit_for_box(bb: BoundingBox, dir: Direction) -> (i32, i32, i32) {
@@ -520,13 +590,23 @@ impl NetherFortressGenerator {
         }
     }
 
-    fn calculate_piece_box(cx: i32, cy: i32, cz: i32, dir: Direction, kind: FortressPieceKind) -> BoundingBox {
+    fn calculate_piece_box(
+        cx: i32,
+        cy: i32,
+        cz: i32,
+        dir: Direction,
+        kind: FortressPieceKind,
+    ) -> BoundingBox {
         let (w, h, len) = kind.dimensions();
         let half_w = w / 2;
 
         match dir {
-            Direction::North => BoundingBox::new(cx - half_w, cy, cz - len, cx + half_w, cy + h, cz),
-            Direction::South => BoundingBox::new(cx - half_w, cy, cz, cx + half_w, cy + h, cz + len),
+            Direction::North => {
+                BoundingBox::new(cx - half_w, cy, cz - len, cx + half_w, cy + h, cz)
+            }
+            Direction::South => {
+                BoundingBox::new(cx - half_w, cy, cz, cx + half_w, cy + h, cz + len)
+            }
             Direction::East => BoundingBox::new(cx, cy, cz - half_w, cx + len, cy + h, cz + half_w),
             Direction::West => BoundingBox::new(cx - len, cy, cz - half_w, cx, cy + h, cz + half_w),
         }
@@ -564,8 +644,14 @@ mod tests {
         let mut gen = NetherFortressGenerator::new();
         gen.evaluate(0, 0, 1234567);
 
-        assert!(!gen.pieces.is_empty(), "Fortress must place at least start piece");
-        assert!(gen.crossroads_count >= 1, "Start piece is always a crossroad");
+        assert!(
+            !gen.pieces.is_empty(),
+            "Fortress must place at least start piece"
+        );
+        assert!(
+            gen.crossroads_count >= 1,
+            "Start piece is always a crossroad"
+        );
         assert!(gen.total_bounding_box.is_some());
     }
 
@@ -587,8 +673,18 @@ mod tests {
     fn test_dual_blaze_spawner_distance_math() {
         let mut gen = NetherFortressGenerator::new();
         // Manually inject 2 spawners 20 blocks apart
-        gen.spawner_locations.push(SpawnerLocation { x: 0, y: 64, z: 0, piece_index: 0 });
-        gen.spawner_locations.push(SpawnerLocation { x: 20, y: 64, z: 0, piece_index: 1 });
+        gen.spawner_locations.push(SpawnerLocation {
+            x: 0,
+            y: 64,
+            z: 0,
+            piece_index: 0,
+        });
+        gen.spawner_locations.push(SpawnerLocation {
+            x: 20,
+            y: 64,
+            z: 0,
+            piece_index: 1,
+        });
 
         let duals = gen.find_dual_blaze_spawners(32.0);
         assert_eq!(duals.len(), 1);

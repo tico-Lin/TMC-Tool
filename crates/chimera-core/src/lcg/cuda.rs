@@ -5,7 +5,7 @@
 //! distance pruning directly to one or multiple NVIDIA GPUs.
 
 #[cfg(feature = "cuda")]
-use cudarc::driver::{CudaDevice, LaunchAsync, LaunchConfig, CudaSlice};
+use cudarc::driver::{CudaDevice, CudaSlice, LaunchAsync, LaunchConfig};
 #[cfg(feature = "cuda")]
 use cudarc::nvrtc::compile_ptx;
 #[cfg(feature = "cuda")]
@@ -82,9 +82,7 @@ pub fn get_cuda_device_count() -> usize {
         // and suppress the panic output.
         let prev_hook = std::panic::take_hook();
         std::panic::set_hook(Box::new(|_| {}));
-        let result = std::panic::catch_unwind(|| {
-            CudaDevice::count().unwrap_or(0).max(0) as usize
-        });
+        let result = std::panic::catch_unwind(|| CudaDevice::count().unwrap_or(0).max(0) as usize);
         std::panic::set_hook(prev_hook);
         result.unwrap_or(0)
     }
@@ -130,16 +128,29 @@ impl CudaSearcher {
             ))?
             .map_err(|e| crate::error::ChimeraError::Cuda(format!("Failed to initialize CUDA device {}: {}", device_ordinal, e)))?;
 
-        let ptx = compile_ptx(TIER0_KERNEL)
-            .map_err(|e| crate::error::ChimeraError::Cuda(format!("Failed to compile CUDA kernel PTX: {}", e)))?;
-        dev.load_ptx(ptx, "tier0", &["tier0_search"])
-            .map_err(|e| crate::error::ChimeraError::Cuda(format!("Failed to load PTX into device {}: {}", device_ordinal, e)))?;
+        let ptx = compile_ptx(TIER0_KERNEL).map_err(|e| {
+            crate::error::ChimeraError::Cuda(format!("Failed to compile CUDA kernel PTX: {}", e))
+        })?;
+        dev.load_ptx(ptx, "tier0", &["tier0_search"]).map_err(|e| {
+            crate::error::ChimeraError::Cuda(format!(
+                "Failed to load PTX into device {}: {}",
+                device_ordinal, e
+            ))
+        })?;
 
         let max_candidates = 500_000;
-        let d_results = dev.alloc_zeros::<u64>(max_candidates)
-            .map_err(|e| crate::error::ChimeraError::Cuda(format!("Failed to allocate results buffer on GPU {}: {}", device_ordinal, e)))?;
-        let d_result_count = dev.alloc_zeros::<u32>(1)
-            .map_err(|e| crate::error::ChimeraError::Cuda(format!("Failed to allocate count buffer on GPU {}: {}", device_ordinal, e)))?;
+        let d_results = dev.alloc_zeros::<u64>(max_candidates).map_err(|e| {
+            crate::error::ChimeraError::Cuda(format!(
+                "Failed to allocate results buffer on GPU {}: {}",
+                device_ordinal, e
+            ))
+        })?;
+        let d_result_count = dev.alloc_zeros::<u32>(1).map_err(|e| {
+            crate::error::ChimeraError::Cuda(format!(
+                "Failed to allocate count buffer on GPU {}: {}",
+                device_ordinal, e
+            ))
+        })?;
 
         Ok(Self {
             dev,
@@ -177,15 +188,19 @@ impl CudaSearcher {
         // Reset GPU candidate count
         self.dev
             .htod_sync_copy_into(&[0u32], &mut self.d_result_count)
-            .map_err(|e| crate::error::ChimeraError::Cuda(format!("Failed to reset count buffer on GPU: {}", e)))?;
+            .map_err(|e| {
+                crate::error::ChimeraError::Cuda(format!(
+                    "Failed to reset count buffer on GPU: {}",
+                    e
+                ))
+            })?;
 
         let block_size = 256;
         let grid_size = ((total_seeds + block_size as u64 - 1) / block_size as u64) as u32;
 
-        let f = self
-            .dev
-            .get_func("tier0", "tier0_search")
-            .ok_or_else(|| crate::error::ChimeraError::Cuda("Kernel function tier0_search not loaded".into()))?;
+        let f = self.dev.get_func("tier0", "tier0_search").ok_or_else(|| {
+            crate::error::ChimeraError::Cuda("Kernel function tier0_search not loaded".into())
+        })?;
 
         let cfg = LaunchConfig {
             grid_dim: (grid_size, 1, 1),
@@ -211,21 +226,15 @@ impl CudaSearcher {
         };
 
         unsafe {
-            f.launch(
-                cfg,
-                (
-                    args,
-                    &mut self.d_results,
-                    &mut self.d_result_count,
-                ),
-            )
-            .map_err(|e| crate::error::ChimeraError::Cuda(format!("GPU Kernel Launch Failed: {:?}", e)))?;
+            f.launch(cfg, (args, &mut self.d_results, &mut self.d_result_count))
+                .map_err(|e| {
+                    crate::error::ChimeraError::Cuda(format!("GPU Kernel Launch Failed: {:?}", e))
+                })?;
         }
 
-        let host_count_slice = self
-            .dev
-            .dtoh_sync_copy(&self.d_result_count)
-            .map_err(|e| crate::error::ChimeraError::Cuda(format!("Failed to copy count from GPU: {}", e)))?;
+        let host_count_slice = self.dev.dtoh_sync_copy(&self.d_result_count).map_err(|e| {
+            crate::error::ChimeraError::Cuda(format!("Failed to copy count from GPU: {}", e))
+        })?;
         let host_count = host_count_slice[0] as usize;
         let count = host_count.min(self.max_candidates);
 
@@ -237,7 +246,12 @@ impl CudaSearcher {
         let valid_slice = self.d_results.slice(0..count);
         self.dev
             .dtoh_sync_copy_into(&valid_slice, &mut host_results)
-            .map_err(|e| crate::error::ChimeraError::Cuda(format!("Failed to copy candidates from GPU: {}", e)))?;
+            .map_err(|e| {
+                crate::error::ChimeraError::Cuda(format!(
+                    "Failed to copy candidates from GPU: {}",
+                    e
+                ))
+            })?;
 
         Ok(host_results)
     }

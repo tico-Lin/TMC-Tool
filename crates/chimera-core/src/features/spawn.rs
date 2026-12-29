@@ -12,10 +12,10 @@
 //! 5. The active "spawn chunks" are centered on the chunk containing the spawn point
 //!    (19x19 chunks in 1.12–1.20.4; configurable in 1.20.5+ with default radius 2).
 
-use serde::{Deserialize, Serialize};
-use crate::features::version::GameVersion;
 use crate::features::biome::BiomeGenerator;
+use crate::features::version::GameVersion;
 use crate::lcg::JavaRng;
+use serde::{Deserialize, Serialize};
 
 /// Represents a computed or estimated world spawn point.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -43,7 +43,12 @@ impl SpawnPoint {
     /// Creates a new spawn point with default Y = 64.
     #[must_use]
     pub const fn new(x: i64, z: i64, is_exact: bool) -> Self {
-        Self { x, y: 64, z, is_exact }
+        Self {
+            x,
+            y: 64,
+            z,
+            is_exact,
+        }
     }
 
     /// Returns the chunk coordinates (chunk_x, chunk_z) for this spawn point.
@@ -161,7 +166,12 @@ pub fn spawn_distance(x: i64, z: i64, spawn: SpawnPoint) -> f64 {
 /// - 1.20.5+: Configurable via `/gamerule spawnChunkRadius` (default = 2, i.e. 5x5 chunks).
 #[inline(always)]
 #[must_use]
-pub fn is_in_spawn_chunks(chunk_x: i32, chunk_z: i32, spawn: SpawnPoint, chunk_radius: i32) -> bool {
+pub fn is_in_spawn_chunks(
+    chunk_x: i32,
+    chunk_z: i32,
+    spawn: SpawnPoint,
+    chunk_radius: i32,
+) -> bool {
     let (scx, scz) = spawn.chunk_coords();
     (chunk_x - scx).abs() <= chunk_radius && (chunk_z - scz).abs() <= chunk_radius
 }

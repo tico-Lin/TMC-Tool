@@ -12,8 +12,8 @@ pub const C_INV: u64 = 107_048_004_364_969;
 
 pub const SEED_XOR: u64 = A;
 
-pub const SALT_ANCIENT_CITY: u64 = 20083232;    // 1.19+ Deep Dark
-pub const SALT_TRIAL_CHAMBERS: u64 = 94251327;  // 1.21+
+pub const SALT_ANCIENT_CITY: u64 = 20083232; // 1.19+ Deep Dark
+pub const SALT_TRIAL_CHAMBERS: u64 = 94251327; // 1.21+
 pub const SALT_MANSION: u64 = 10387319;
 pub const SALT_MONUMENT: u64 = 10387313;
 pub const SALT_PILLAGER_OUTPOST: u64 = 165745296;
@@ -25,7 +25,6 @@ pub const SALT_VILLAGE: u64 = 10387312;
 pub const REGION_MIX_X: u64 = 341_873_128_712;
 pub const REGION_MIX_Z: u64 = 132_897_987_541;
 
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LcgConstants {
     pub a: u64,
@@ -34,11 +33,17 @@ pub struct LcgConstants {
 }
 
 impl Default for LcgConstants {
-    fn default() -> Self { Self::JAVA }
+    fn default() -> Self {
+        Self::JAVA
+    }
 }
 
 impl LcgConstants {
-    pub const JAVA: Self = Self { a: A, c: C, mask: MASK };
+    pub const JAVA: Self = Self {
+        a: A,
+        c: C,
+        mask: MASK,
+    };
 }
 
 const _CHECK_A_INV: () = {
@@ -48,7 +53,10 @@ const _CHECK_A_INV: () = {
 
 const _CHECK_C_INV: () = {
     let sum = A_INV.wrapping_mul(C).wrapping_add(C_INV) & MASK;
-    assert!(sum == 0, "C_INV does not satisfy the inverse-LCG addend identity");
+    assert!(
+        sum == 0,
+        "C_INV does not satisfy the inverse-LCG addend identity"
+    );
 };
 
 const _CHECK_MASK: () = {

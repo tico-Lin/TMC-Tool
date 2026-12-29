@@ -1,9 +1,9 @@
-use tauri::{AppHandle, Emitter, State};
-use std::sync::{Arc, Mutex};
-use chimera_core::pipeline::compound::{CompoundPipeline, SearchProfile};
 use chimera_core::ipc::{SeedInfoDto, TelemetryEmitter};
+use chimera_core::pipeline::compound::{CompoundPipeline, SearchProfile};
 use chimera_core::pipeline::worker::{run_search, SearchConfig, SearchState};
 use serde::Deserialize;
+use std::sync::{Arc, Mutex};
+use tauri::{AppHandle, Emitter, State};
 
 #[derive(Default)]
 struct AppState {
@@ -32,7 +32,10 @@ pub enum SeedArg {
 impl SeedArg {
     pub fn parse_i64(&self) -> Result<i64, String> {
         match self {
-            Self::Str(s) => s.trim().parse::<i64>().map_err(|e| format!("Invalid seed string '{}': {}", s, e)),
+            Self::Str(s) => s
+                .trim()
+                .parse::<i64>()
+                .map_err(|e| format!("Invalid seed string '{}': {}", s, e)),
             Self::Num(n) => Ok(*n),
         }
     }
@@ -60,7 +63,7 @@ fn cmd_inspect_seed(seed: SeedArg, range: u32) -> Result<Vec<SeedInfoDto>, Strin
         SearchProfile::Modular,
         None,
         chimera_core::features::scoring::SearchGoalProfile::redstone_preset(),
-        chimera_core::features::version::GameVersion::default()
+        chimera_core::features::version::GameVersion::default(),
     );
     let r = if range == 0 { 10 } else { range as i32 };
     let info = pipeline.inspect_seed(seed_i64, r);
@@ -68,7 +71,11 @@ fn cmd_inspect_seed(seed: SeedArg, range: u32) -> Result<Vec<SeedInfoDto>, Strin
 }
 
 #[tauri::command]
-async fn cmd_start_mining(app: AppHandle, state: State<'_, AppState>, config: SearchProfileDto) -> Result<(), String> {
+async fn cmd_start_mining(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    config: SearchProfileDto,
+) -> Result<(), String> {
     let profile = match config.target.as_str() {
         "aic" | "auto" => SearchProfile::AicAutonomous,
         "quad-witch" => SearchProfile::QuadWitchHut,
@@ -107,21 +114,19 @@ async fn cmd_start_mining(app: AppHandle, state: State<'_, AppState>, config: Se
     let st_clone = Arc::clone(&search_state);
     let app_clone = app.clone();
 
-    std::thread::spawn(move || {
-        loop {
-            std::thread::sleep(std::time::Duration::from_millis(100));
-            if st_clone.is_cancelled() {
-                break;
-            }
-            if let Some(telemetry) = em_clone.try_recv_telemetry() {
-                let _ = app_clone.emit("telemetry-event", telemetry);
-            }
-            while let Some(candidate) = em_clone.try_recv_candidate() {
-                let _ = app_clone.emit("candidate-event", candidate);
-            }
-            while let Some(log) = em_clone.try_recv_log() {
-                let _ = app_clone.emit("log-event", log);
-            }
+    std::thread::spawn(move || loop {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        if st_clone.is_cancelled() {
+            break;
+        }
+        if let Some(telemetry) = em_clone.try_recv_telemetry() {
+            let _ = app_clone.emit("telemetry-event", telemetry);
+        }
+        while let Some(candidate) = em_clone.try_recv_candidate() {
+            let _ = app_clone.emit("candidate-event", candidate);
+        }
+        while let Some(log) = em_clone.try_recv_log() {
+            let _ = app_clone.emit("log-event", log);
         }
     });
 

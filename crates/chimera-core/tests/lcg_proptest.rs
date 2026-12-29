@@ -1,12 +1,19 @@
 #![allow(clippy::all)]
 //! Property-based tests using proptest.
 
-use chimera_core::lcg::{advance::{lcg_advance_k, lcg_advance_k_inverse}, constants::{A, C, MASK}};
+use chimera_core::lcg::{
+    advance::{lcg_advance_k, lcg_advance_k_inverse},
+    constants::{A, C, MASK},
+};
 use chimera_core::JavaRng;
 use proptest::prelude::*;
 
-fn any_state() -> impl Strategy<Value = u64> { 0u64..=MASK }
-fn any_steps() -> impl Strategy<Value = u64> { 0u64..=(1u64 << 20) }
+fn any_state() -> impl Strategy<Value = u64> {
+    0u64..=MASK
+}
+fn any_steps() -> impl Strategy<Value = u64> {
+    0u64..=(1u64 << 20)
+}
 
 proptest! {
     #[test] fn prop_state_stays_masked(seed in any::<i64>()) { let mut rng = JavaRng::from_seed(seed); for _ in 0..1000 { rng.next_bits(32); prop_assert!(rng.state() <= MASK); } }

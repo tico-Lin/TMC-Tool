@@ -4,8 +4,8 @@ use std::time::{Duration, Instant};
 
 use rayon::prelude::*;
 
-use crate::pipeline::compound::{CompoundPipeline, SearchProfile};
 use crate::ipc::{SeedInfoDto, TelemetryDto, TelemetryEmitter};
+use crate::pipeline::compound::{CompoundPipeline, SearchProfile};
 
 use crossbeam::utils::CachePadded;
 
@@ -27,9 +27,13 @@ impl SearchState {
             cancelled: CachePadded::new(AtomicBool::new(false)),
         })
     }
-    pub fn cancel(&self) { self.cancelled.store(true, Ordering::Relaxed); }
+    pub fn cancel(&self) {
+        self.cancelled.store(true, Ordering::Relaxed);
+    }
     #[inline]
-    pub fn is_cancelled(&self) -> bool { self.cancelled.load(Ordering::Relaxed) }
+    pub fn is_cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::Relaxed)
+    }
 }
 
 impl Default for SearchState {
@@ -54,13 +58,32 @@ pub struct SearchConfig {
     pub use_gpu: bool,
 }
 
-pub fn run_search(config: SearchConfig, state: Arc<SearchState>, emitter: Option<Arc<TelemetryEmitter>>) -> Vec<SeedInfoDto> {
-    let SearchConfig { profile, start_seed, end_seed, threads, bounds, goals, version, top_k, use_gpu: _use_gpu } = config;
+pub fn run_search(
+    config: SearchConfig,
+    state: Arc<SearchState>,
+    emitter: Option<Arc<TelemetryEmitter>>,
+) -> Vec<SeedInfoDto> {
+    let SearchConfig {
+        profile,
+        start_seed,
+        end_seed,
+        threads,
+        bounds,
+        goals,
+        version,
+        top_k,
+        use_gpu: _use_gpu,
+    } = config;
 
     let pool = if threads > 0 {
-        rayon::ThreadPoolBuilder::new().num_threads(threads).build().expect("Failed to build Rayon pool")
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .build()
+            .expect("Failed to build Rayon pool")
     } else {
-        rayon::ThreadPoolBuilder::new().build().expect("Failed to build Rayon pool")
+        rayon::ThreadPoolBuilder::new()
+            .build()
+            .expect("Failed to build Rayon pool")
     };
 
     let pipeline = std::sync::Arc::new(CompoundPipeline::new(profile, bounds, goals, version));
@@ -75,7 +98,10 @@ pub fn run_search(config: SearchConfig, state: Arc<SearchState>, emitter: Option
             None
         } else {
             if let Some(em) = &emitter {
-                em.log("info", "CUDA detected. Initializing GPU tier-0 cluster searcher...");
+                em.log(
+                    "info",
+                    "CUDA detected. Initializing GPU tier-0 cluster searcher...",
+                );
             }
             match crate::lcg::cuda::CudaSearcher::new() {
                 Ok(s) => {
@@ -94,7 +120,14 @@ pub fn run_search(config: SearchConfig, state: Arc<SearchState>, emitter: Option
         }
     } else {
         if let Some(em) = &emitter {
-            em.log("info", &format!("GPU not used. use_gpu={}, cuda_available={}", _use_gpu, crate::lcg::cuda::is_cuda_available()));
+            em.log(
+                "info",
+                &format!(
+                    "GPU not used. use_gpu={}, cuda_available={}",
+                    _use_gpu,
+                    crate::lcg::cuda::is_cuda_available()
+                ),
+            );
         }
         None
     };
@@ -103,7 +136,14 @@ pub fn run_search(config: SearchConfig, state: Arc<SearchState>, emitter: Option
     if let Some(em) = &emitter {
         let em = Arc::clone(em);
         let st = Arc::clone(&state);
-        em.log("info", &format!("Starting search over {} seeds with {} threads", end_seed - start_seed, threads));
+        em.log(
+            "info",
+            &format!(
+                "Starting search over {} seeds with {} threads",
+                end_seed - start_seed,
+                threads
+            ),
+        );
         std::thread::spawn(move || {
             let start = Instant::now();
             let mut prev_seeds = 0u64;
@@ -114,9 +154,13 @@ pub fn run_search(config: SearchConfig, state: Arc<SearchState>, emitter: Option
                 let cands = st.candidates_found.load(Ordering::Relaxed);
                 let now = Instant::now();
                 let dt = now.duration_since(prev_time).as_secs_f64();
-                
-                let seeds_per_sec = if dt > 0.0 { (seeds.saturating_sub(prev_seeds)) as f64 / dt } else { 0.0 };
-                
+
+                let seeds_per_sec = if dt > 0.0 {
+                    (seeds.saturating_sub(prev_seeds)) as f64 / dt
+                } else {
+                    0.0
+                };
+
                 em.emit_telemetry(TelemetryDto {
                     seeds_evaluated: seeds,
                     candidates_found: cands,
@@ -125,12 +169,12 @@ pub fn run_search(config: SearchConfig, state: Arc<SearchState>, emitter: Option
                     best_score: 0.0,
                     active_modules: vec![],
                 });
-                
+
                 prev_seeds = seeds;
                 prev_time = now;
-                if st.is_cancelled() || seeds >= (end_seed - start_seed) { 
+                if st.is_cancelled() || seeds >= (end_seed - start_seed) {
                     em.log("info", "Search complete or cancelled.");
-                    break; 
+                    break;
                 }
             }
         });
@@ -139,63 +183,89 @@ pub fn run_search(config: SearchConfig, state: Arc<SearchState>, emitter: Option
     let chunk_count = (end_seed.saturating_sub(start_seed) + CHUNK_SIZE - 1) / CHUNK_SIZE;
 
     #[cfg(feature = "cuda")]
-    let merged_heap: std::collections::BinaryHeap<std::cmp::Reverse<ScoredCandidate>> = if let Some(ref searcher_mtx) = cuda_searcher {
-        // High-performance Heterogeneous GPU + CPU Pipeline:
-        // GPU scans in large 524K seed batches (fully saturating CUDA cores with 0 mutex contention)
-        // Passed 48-bit candidates are then evaluated in parallel across CPU Rayon threads.
-        let batch_size = 524_288u64;
-        let mut cur = start_seed;
-        let mut heap: std::collections::BinaryHeap<std::cmp::Reverse<ScoredCandidate>> =
-            std::collections::BinaryHeap::with_capacity(top_k.max(1));
+    let merged_heap: std::collections::BinaryHeap<std::cmp::Reverse<ScoredCandidate>> =
+        if let Some(ref searcher_mtx) = cuda_searcher {
+            // High-performance Heterogeneous GPU + CPU Pipeline:
+            // GPU scans in large 524K seed batches (fully saturating CUDA cores with 0 mutex contention)
+            // Passed 48-bit candidates are then evaluated in parallel across CPU Rayon threads.
+            let batch_size = 524_288u64;
+            let mut cur = start_seed;
+            let mut heap: std::collections::BinaryHeap<std::cmp::Reverse<ScoredCandidate>> =
+                std::collections::BinaryHeap::with_capacity(top_k.max(1));
 
-        while cur < end_seed && !state_ref.is_cancelled() {
-            let chunk_start = cur;
-            let chunk_end = (chunk_start + batch_size).min(end_seed);
-            cur = chunk_end;
+            while cur < end_seed && !state_ref.is_cancelled() {
+                let chunk_start = cur;
+                let chunk_end = (chunk_start + batch_size).min(end_seed);
+                cur = chunk_end;
 
-            let passed = {
-                let mut s = searcher_mtx.lock().unwrap();
-                let salt = pipeline.config.version.get_structure_salt(pipeline.config.structure).unwrap_or(0);
-                let (spacing, sep) = pipeline.config.version.get_structure_spacing(pipeline.config.structure).unwrap_or((32, 8));
-                let chunk_range = spacing - sep;
-                let block_offset = pipeline.config.structure.block_offset() as i32;
-                let max_dist_sq = (pipeline.config.max_afk_radius * pipeline.config.max_afk_radius) as f32;
+                let passed = {
+                    let mut s = searcher_mtx.lock().unwrap();
+                    let salt = pipeline
+                        .config
+                        .version
+                        .get_structure_salt(pipeline.config.structure)
+                        .unwrap_or(0);
+                    let (spacing, sep) = pipeline
+                        .config
+                        .version
+                        .get_structure_spacing(pipeline.config.structure)
+                        .unwrap_or((32, 8));
+                    let chunk_range = spacing - sep;
+                    let block_offset = pipeline.config.structure.block_offset() as i32;
+                    let max_dist_sq =
+                        (pipeline.config.max_afk_radius * pipeline.config.max_afk_radius) as f32;
 
-                s.scan_range(chunk_start, chunk_end, salt, chunk_range, spacing as i32, block_offset, max_dist_sq, pipeline.config.bounds).unwrap_or_default()
-            };
+                    s.scan_range(
+                        chunk_start,
+                        chunk_end,
+                        salt,
+                        chunk_range,
+                        spacing as i32,
+                        block_offset,
+                        max_dist_sq,
+                        pipeline.config.bounds,
+                    )
+                    .unwrap_or_default()
+                };
 
-            state_ref.seeds_evaluated.fetch_add(chunk_end - chunk_start, Ordering::Relaxed);
+                state_ref
+                    .seeds_evaluated
+                    .fetch_add(chunk_end - chunk_start, Ordering::Relaxed);
 
-            if !passed.is_empty() {
-                let em_ref = emitter.as_ref();
-                let cands: Vec<SeedInfoDto> = pool.install(|| {
-                    passed.into_par_iter().filter(|_| !state_ref.is_cancelled()).flat_map(|seed48| {
-                        let evaluated = pipeline.evaluate_seed48(seed48);
-                        for cand in &evaluated {
-                            state_ref.candidates_found.fetch_add(1, Ordering::Relaxed);
-                            if let Some(em) = em_ref {
-                                em.emit_candidate(cand.clone());
-                            }
-                        }
-                        evaluated
-                    }).collect()
-                });
+                if !passed.is_empty() {
+                    let em_ref = emitter.as_ref();
+                    let cands: Vec<SeedInfoDto> = pool.install(|| {
+                        passed
+                            .into_par_iter()
+                            .filter(|_| !state_ref.is_cancelled())
+                            .flat_map(|seed48| {
+                                let evaluated = pipeline.evaluate_seed48(seed48);
+                                for cand in &evaluated {
+                                    state_ref.candidates_found.fetch_add(1, Ordering::Relaxed);
+                                    if let Some(em) = em_ref {
+                                        em.emit_candidate(cand.clone());
+                                    }
+                                }
+                                evaluated
+                            })
+                            .collect()
+                    });
 
-                for cand in cands {
-                    if top_k == 0 || heap.len() < top_k {
-                        heap.push(std::cmp::Reverse(ScoredCandidate(cand)));
-                    } else if let Some(min_top) = heap.peek() {
-                        if cand.score > min_top.0.0.score {
-                            heap.pop();
+                    for cand in cands {
+                        if top_k == 0 || heap.len() < top_k {
                             heap.push(std::cmp::Reverse(ScoredCandidate(cand)));
+                        } else if let Some(min_top) = heap.peek() {
+                            if cand.score > min_top.0 .0.score {
+                                heap.pop();
+                                heap.push(std::cmp::Reverse(ScoredCandidate(cand)));
+                            }
                         }
                     }
                 }
             }
-        }
-        heap
-    } else {
-        pool.install(|| {
+            heap
+        } else {
+            pool.install(|| {
             (0..chunk_count as usize).into_par_iter().filter(|_| !state_ref.is_cancelled()).fold(
                 || std::collections::BinaryHeap::<std::cmp::Reverse<ScoredCandidate>>::with_capacity(top_k.max(1)),
                 |mut heap, i| {
@@ -250,7 +320,7 @@ pub fn run_search(config: SearchConfig, state: Arc<SearchState>, emitter: Option
                 }
             )
         })
-    };
+        };
 
     #[cfg(not(feature = "cuda"))]
     let merged_heap: std::collections::BinaryHeap<std::cmp::Reverse<ScoredCandidate>> = pool.install(|| {
@@ -310,13 +380,19 @@ pub fn run_search(config: SearchConfig, state: Arc<SearchState>, emitter: Option
     });
 
     state.cancel();
-    
-    let mut results: Vec<SeedInfoDto> = merged_heap.into_iter().map(|std::cmp::Reverse(sc)| sc.0).collect();
-    results.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap_or(std::cmp::Ordering::Equal));
-    
+
+    let mut results: Vec<SeedInfoDto> = merged_heap
+        .into_iter()
+        .map(|std::cmp::Reverse(sc)| sc.0)
+        .collect();
+    results.sort_by(|a, b| {
+        b.score
+            .partial_cmp(&a.score)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+
     results
 }
-
 
 #[derive(Clone, Debug)]
 struct ScoredCandidate(SeedInfoDto);

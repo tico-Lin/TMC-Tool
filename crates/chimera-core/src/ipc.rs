@@ -1,9 +1,9 @@
 //! Inter-Process Communication (IPC) bridge for Tauri v2 / UI integrations.
 
-use serde::{Serialize, Deserialize};
-use std::time::{Duration, Instant};
 use crossbeam::queue::ArrayQueue;
+use serde::{Deserialize, Serialize};
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SlimeHeatmapDto {
@@ -149,7 +149,7 @@ impl TelemetryEmitter {
             let _ = self.queue.force_push(dto);
         }
     }
-    
+
     pub fn emit_candidate(&self, dto: SeedInfoDto) {
         let _ = self.candidates.force_push(dto);
     }
@@ -164,7 +164,7 @@ impl TelemetryEmitter {
     pub fn try_recv_telemetry(&self) -> Option<TelemetryDto> {
         self.queue.pop()
     }
-    
+
     pub fn try_recv_candidate(&self) -> Option<SeedInfoDto> {
         self.candidates.pop()
     }
