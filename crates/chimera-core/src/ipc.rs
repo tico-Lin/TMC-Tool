@@ -2,7 +2,7 @@
 
 use crossbeam::queue::ArrayQueue;
 use serde::{Deserialize, Serialize};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -129,6 +129,7 @@ pub struct TelemetryEmitter {
     queue: ArrayQueue<TelemetryDto>,
     pub candidates: ArrayQueue<SeedInfoDto>,
     pub logs: ArrayQueue<LogMessageDto>,
+    waker: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
 impl TelemetryEmitter {
@@ -138,6 +139,27 @@ impl TelemetryEmitter {
             queue: ArrayQueue::new(telemetry_capacity),
             candidates: ArrayQueue::new(candidates_capacity),
             logs: ArrayQueue::new(1024),
+            waker: None,
+        }
+    }
+
+    pub fn with_waker<F>(telemetry_capacity: usize, candidates_capacity: usize, waker: F) -> Self
+    where
+        F: Fn() + Send + Sync + 'static,
+    {
+        Self {
+            last_emit: Mutex::new(Instant::now()),
+            queue: ArrayQueue::new(telemetry_capacity),
+            candidates: ArrayQueue::new(candidates_capacity),
+            logs: ArrayQueue::new(1024),
+            waker: Some(Arc::new(waker)),
+        }
+    }
+
+    #[inline]
+    fn wake(&self) {
+        if let Some(waker) = &self.waker {
+            waker();
         }
     }
 
@@ -147,11 +169,14 @@ impl TelemetryEmitter {
         if now.duration_since(*last) >= Duration::from_millis(100) {
             *last = now;
             let _ = self.queue.force_push(dto);
+            drop(last);
+            self.wake();
         }
     }
 
     pub fn emit_candidate(&self, dto: SeedInfoDto) {
         let _ = self.candidates.force_push(dto);
+        self.wake();
     }
 
     pub fn log(&self, level: &str, message: &str) {
@@ -159,6 +184,7 @@ impl TelemetryEmitter {
             level: level.to_string(),
             message: message.to_string(),
         });
+        self.wake();
     }
 
     pub fn try_recv_telemetry(&self) -> Option<TelemetryDto> {

@@ -574,6 +574,23 @@ impl CompoundPipeline {
         eval.to_seed_info_dto()
     }
 
+    /// Inspects a specific 64-bit seed using the configured modular `SearchGoalProfile` and `GameVersion`.
+    pub fn inspect_seed_modular(&self, seed: i64) -> SeedInfoDto {
+        let mut results = Vec::new();
+        self.evaluate_modular_seed64(seed as u64, &mut results);
+        results.pop().unwrap_or_else(|| SeedInfoDto {
+            seed,
+            structures: Vec::new(),
+            module_scores: Vec::new(),
+            slime_heatmap: self.generate_slime_heatmap(seed, 0, 0),
+            score: 0.0,
+            tier_grade: Some("C".into()),
+            afk_sweet_spot: None,
+            nether_coords: None,
+            synergy_multiplier: Some(1.0),
+        })
+    }
+
     /// Fast junction-based multi-structure cluster search.
     /// Finds 4, 3, or 2 connected structures in the given region radius.
     #[inline]

@@ -41,12 +41,10 @@ const schemaText = `{
             "enum": [
               "PillagerOutpost",
               "WitchHut",
-              "MultiSpawner",
               "FortressCrossroads",
               "BlazeSpawner",
               "SlimeProductivity",
-              "DistancePenalty",
-              "TwelveEyePortal"
+              "DistancePenalty"
             ]
           },
           "enabled": { "type": "boolean" },

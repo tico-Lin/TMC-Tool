@@ -167,6 +167,8 @@ export interface ModuleMetadata {
     defaultParams: any;
     paramFields: ModuleParamField[];
     perfCost: 'low' | 'medium' | 'high';
+    experimental?: boolean;
+    unsupportedReason?: string;
 }
 
 export interface StructureDto {
