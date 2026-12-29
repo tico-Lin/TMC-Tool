@@ -1,0 +1,25 @@
+[package]
+name    = "chimera-cli"
+version = "0.1.0"
+edition = "2021"
+authors = ["Project Chimera Contributors"]
+description = "Command-line interface for Project Chimera seed-finding suite"
+license     = "MIT"
+
+[[bin]]
+name = "chimera"
+path = "src/main.rs"
+
+[dependencies]
+chimera-core = { path = "../chimera-core" }
+clap         = { workspace = true }
+anyhow       = { workspace = true }
+tracing      = { workspace = true }
+tracing-subscriber = { workspace = true }
+rayon        = { workspace = true }
+indicatif    = { workspace = true }
+serde_json   = { workspace = true }
+ctrlc = "3.5.2"
+
+[features]
+cuda = ["chimera-core/cuda"]
