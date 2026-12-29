@@ -11,7 +11,7 @@ use crate::features::biome::{BiomeGenerator, BiomeID, Dimension};
 use crate::features::geometry::AFK_RADIUS;
 use crate::features::pieces::HeuristicFortressApproximator;
 use crate::features::slime::{slime_density_map, SlimeGrid};
-use crate::features::spawn::{spawn_distance, SpawnPoint};
+use crate::features::spawn::{estimate_world_spawn_cubiomes, spawn_distance};
 use crate::features::structures::StructureKind;
 use crate::features::version::GameVersion;
 use crate::ipc::{ModuleScoreDto, SeedInfoDto, SlimeHeatmapDto, StructureDto};
@@ -26,6 +26,12 @@ pub struct AicEvaluation {
     pub tier_grade: String, // "S+", "S", "A", "B", "C"
     pub afk_sweet_spot: (i64, i64, i64),
     pub nether_hub_coords: (i64, i64),
+    #[serde(default)]
+    pub world_spawn: (i64, i32, i64),
+    #[serde(default)]
+    pub spawn_distance_blocks: f64,
+    #[serde(default)]
+    pub fortress_ssv_coverage: Option<f64>,
     pub synergy_multiplier: f64,
     pub logistics_factor: f64,
     pub structures: Vec<StructureDto>,
@@ -48,6 +54,20 @@ impl AicEvaluation {
             nether_coords: Some(self.nether_hub_coords),
             synergy_multiplier: Some(self.synergy_multiplier),
         }
+    }
+}
+
+/// Computes terrain/height efficiency relative to baseline height (`sea_level`)
+/// and version world bottom (`min_y`), honoring 1.18+ deep worlds (`min_y = -64`).
+/// Returns `1.0` at baseline, up to `1.45` for lower terrain, and down to `0.85` for high peaks.
+#[inline]
+fn terrain_height_efficiency(avg_y: f64, baseline_y: i32, min_y: i32) -> f64 {
+    let depth_span = (baseline_y - min_y).max(1) as f64;
+    let delta = baseline_y as f64 - avg_y;
+    if delta >= 0.0 {
+        (1.0 + (delta / depth_span) * 0.45).min(1.45)
+    } else {
+        (1.0 + (delta / 128.0) * 0.15).max(0.85)
     }
 }
 
@@ -82,6 +102,8 @@ impl AicEngine {
     pub fn evaluate_seed(&self, seed: i64) -> AicEvaluation {
         let seed64 = seed as u64;
         let seed48 = seed64 & crate::lcg::constants::MASK;
+        let min_y = self.config.version.min_y();
+        let sea_level = self.config.version.sea_level();
         let overworld_gen =
             BiomeGenerator::new_with_version(seed64, Dimension::Overworld, self.config.version);
 
@@ -108,18 +130,24 @@ impl AicEngine {
                 .powf(1.1);
             let geom_factor = 0.75 + 0.25 * geom_eff;
 
-            // Real approximate terrain height per hut via cubiomes::mapApproxHeight
+            // Real approximate terrain height per hut + local perimeter average via cubiomes::mapApproxHeight
             let witch_heights: Vec<i32> = witch_positions
                 .iter()
                 .map(|(px, pz)| overworld_gen.get_surface_height(*px as i32, *pz as i32))
                 .collect();
-            let avg_y = (witch_heights.iter().map(|&h| h as f64).sum::<f64>()
-                / witch_heights.len() as f64)
-                .round() as i32;
+            let avg_hut_y =
+                witch_heights.iter().map(|&h| h as f64).sum::<f64>() / witch_heights.len() as f64;
+            let local_avg_y = overworld_gen.sample_area_avg_height(
+                witch_center.0 as i32,
+                witch_center.1 as i32,
+                64,
+                16,
+            );
+            let blended_y = avg_hut_y * 0.65 + local_avg_y * 0.35;
+            let avg_y = avg_hut_y.round() as i32;
             witch_avg_y = Some(avg_y);
 
-            // Pack spawn height efficiency: sea level Y=64 gets 1.0; lower terrain gets bonus
-            let height_bonus = 1.0 + (64 - avg_y).max(0) as f64 * 0.05;
+            let height_bonus = terrain_height_efficiency(blended_y, sea_level, min_y);
 
             let score = base_output * geom_factor * height_bonus;
             base_total_score += score;
@@ -146,10 +174,11 @@ impl AicEngine {
                 raw_value: witch_count as f64,
                 weighted_score: score,
                 details: format!(
-                    "{}-連女巫小屋聚落 (MEC={:.1}m, 平均Y={}, 物理生怪效率={:.2}x)",
+                    "{}-連女巫小屋聚落 (MEC={:.1}m, 平均Y={}, 周邊地形Y={:.1}, 物理生怪效率={:.2}x)",
                     witch_count,
                     witch_mec,
                     avg_y,
+                    local_avg_y,
                     geom_factor * height_bonus
                 ),
             });
@@ -168,11 +197,18 @@ impl AicEngine {
                 + 0.2
                     * ((self.config.max_afk_radius - monument_mec).max(0.0)
                         / self.config.max_afk_radius);
+            let monument_heights: Vec<i32> = monument_positions
+                .iter()
+                .map(|(px, pz)| overworld_gen.get_surface_height(*px as i32, *pz as i32))
+                .collect();
+            let avg_y = (monument_heights.iter().map(|&h| h as f64).sum::<f64>()
+                / monument_heights.len() as f64)
+                .round() as i32;
             let score = base_output * geom_factor;
             base_total_score += score;
 
             for (i, (px, pz)) in monument_positions.iter().enumerate() {
-                let my = overworld_gen.get_surface_height(*px as i32, *pz as i32);
+                let my = monument_heights[i];
                 structures.push(StructureDto {
                     kind: format!("ocean_monument_{}", i + 1),
                     x: *px,
@@ -180,10 +216,11 @@ impl AicEngine {
                     y: Some(my),
                     count: Some(monument_count),
                     details: Some(format!(
-                        "Monument {} of {} (MEC 半徑: {:.1}m)",
+                        "Monument {} of {} (MEC 半徑: {:.1}m, Y={})",
                         i + 1,
                         monument_count,
-                        monument_mec
+                        monument_mec,
+                        my
                     )),
                 });
             }
@@ -193,8 +230,8 @@ impl AicEngine {
                 raw_value: monument_count as f64,
                 weighted_score: score,
                 details: format!(
-                    "{}-連海底神殿 (MEC={:.1}m, 守衛者產能評分={:.1})",
-                    monument_count, monument_mec, score
+                    "{}-連海底神殿 (MEC={:.1}m, 平均Y={}, 守衛者產能評分={:.1})",
+                    monument_count, monument_mec, avg_y, score
                 ),
             });
         }
@@ -214,12 +251,19 @@ impl AicEngine {
         if !valid_outposts.is_empty() {
             distinct_farm_types.push("PillagerOutpost");
             let count = valid_outposts.len() as u32;
+            let outpost_heights: Vec<i32> = valid_outposts
+                .iter()
+                .map(|(px, pz)| overworld_gen.get_surface_height(*px as i32, *pz as i32))
+                .collect();
+            let avg_y = outpost_heights.iter().map(|&h| h as f64).sum::<f64>()
+                / outpost_heights.len() as f64;
+            let height_bonus = terrain_height_efficiency(avg_y, 72, min_y);
             let base_output = 150.0 * 2.5f64.powi(count as i32 - 1);
-            let score = base_output;
+            let score = base_output * height_bonus;
             base_total_score += score;
 
             for (i, (px, pz)) in valid_outposts.iter().enumerate() {
-                let oy = overworld_gen.get_surface_height(*px as i32, *pz as i32);
+                let oy = outpost_heights[i];
                 structures.push(StructureDto {
                     kind: format!("pillager_outpost_{}", i + 1),
                     x: *px,
@@ -227,9 +271,10 @@ impl AicEngine {
                     y: Some(oy),
                     count: Some(count),
                     details: Some(format!(
-                        "前哨站 {} of {} (已排除天然村莊干擾)",
+                        "前哨站 {} of {} (Y={}, 已排除天然村莊干擾)",
                         i + 1,
-                        count
+                        count,
+                        oy
                     )),
                 });
             }
@@ -238,7 +283,10 @@ impl AicEngine {
                 module_type: "PillagerOutpostRaid".into(),
                 raw_value: count as f64,
                 weighted_score: score,
-                details: format!("{}-連前哨站 (無村莊床鋪干擾，支持極限堆疊突襲農場)", count),
+                details: format!(
+                    "{}-連前哨站 (平均Y={:.0}, 地形效率={:.2}x, 無村莊床鋪干擾)",
+                    count, avg_y, height_bonus
+                ),
             });
         }
 
@@ -255,10 +303,13 @@ impl AicEngine {
             nether_radius,
         );
 
+        #[allow(clippy::type_complexity)]
         let mut best_fortress: Option<(
             i32,
             i32,
             BiomeID,
+            f64,
+            f64,
             f64,
             u32,
             u32,
@@ -270,14 +321,16 @@ impl AicEngine {
 
         for (fx, fz) in real_fortresses {
             let biome = nether_gen.get_biome_at(fx, 64, fz);
-            let ssv_bonus = if biome == BiomeID::SoulSandValley {
-                1.6
+            let (ssv_cov, warped_cov) = nether_gen.sample_nether_ssv_coverage(fx, fz, 128, 16);
+            let ssv_bonus = 1.0 + 0.8 * ssv_cov + 0.4 * warped_cov;
+            fortress_gen.evaluate(fx >> 4, fz >> 4, seed48);
+            let crossroads = fortress_gen.crossroads_count;
+            let cr_synergy = if crossroads >= 4 && ssv_cov >= 0.5 {
+                1.15
             } else {
                 1.0
             };
-            fortress_gen.evaluate(fx >> 4, fz >> 4, seed48);
-            let crossroads = fortress_gen.crossroads_count;
-            let base_output = (crossroads as f64).powf(1.4) * 35.0;
+            let base_output = (crossroads as f64).powf(1.4) * 35.0 * cr_synergy;
             let cr_score = (base_output * ssv_bonus).round() as i64;
             let dist_sq = (fx as i64) * (fx as i64) + (fz as i64) * (fz as i64);
             let key = (cr_score, -dist_sq);
@@ -293,6 +346,8 @@ impl AicEngine {
                     fx,
                     fz,
                     biome,
+                    ssv_cov,
+                    warped_cov,
                     ssv_bonus,
                     crossroads,
                     fortress_gen.blaze_spawners_count,
@@ -302,19 +357,36 @@ impl AicEngine {
             }
         }
 
-        if let Some((fx, fz, biome, ssv_bonus, crossroads, blaze_spawners, spawners, has_dual)) =
-            best_fortress
+        let mut fortress_ssv_coverage: Option<f64> = None;
+        if let Some((
+            fx,
+            fz,
+            biome,
+            ssv_cov,
+            warped_cov,
+            ssv_bonus,
+            crossroads,
+            blaze_spawners,
+            spawners,
+            has_dual,
+        )) = best_fortress
         {
+            fortress_ssv_coverage = Some(ssv_cov);
             if crossroads >= 2 {
                 distinct_farm_types.push("NetherFortress");
-                let base_output = (crossroads as f64).powf(1.4) * 35.0;
+                let cr_synergy = if crossroads >= 4 && ssv_cov >= 0.5 {
+                    1.15
+                } else {
+                    1.0
+                };
+                let base_output = (crossroads as f64).powf(1.4) * 35.0 * cr_synergy;
                 let score = base_output * ssv_bonus;
                 base_total_score += score;
 
-                let biome_label = if biome == BiomeID::SoulSandValley {
-                    "SoulSandValley, SSV 加成 1.6x"
+                let warped_note = if warped_cov > 0.0 {
+                    format!(", Warped: {:.1}%", warped_cov * 100.0)
                 } else {
-                    "非靈魂沙谷, 無 SSV 加成 1.0x"
+                    String::new()
                 };
 
                 structures.push(StructureDto {
@@ -324,8 +396,11 @@ impl AicEngine {
                     y: Some(64),
                     count: Some(crossroads),
                     details: Some(format!(
-                        "{} 個凋靈骷髏生成十字路口 [Nether Fortress] ({:?})",
-                        crossroads, biome
+                        "{} 個凋靈骷髏生成十字路口 [Nether Fortress] ({:?}, SSV 128m 覆蓋率: {:.1}%{})",
+                        crossroads,
+                        biome,
+                        ssv_cov * 100.0,
+                        warped_note
                     )),
                 });
 
@@ -334,8 +409,13 @@ impl AicEngine {
                     raw_value: crossroads as f64,
                     weighted_score: score,
                     details: format!(
-                        "{} 個交叉路口堡壘 ({}, {}) [{}]",
-                        crossroads, fx, fz, biome_label
+                        "{} 個交叉路口堡壘 ({}, {}) [SSV 128m 覆蓋率: {:.1}%{}, 生態域倍率 {:.2}x]",
+                        crossroads,
+                        fx,
+                        fz,
+                        ssv_cov * 100.0,
+                        warped_note,
+                        ssv_bonus
                     ),
                 });
             }
@@ -415,7 +495,6 @@ impl AicEngine {
         // -------------------------------------------------------------
         // STAGE 6: Synergy Multiplier & Logistics Feasibility
         // -------------------------------------------------------------
-        // Cross-Farm Hub Synergy: having multiple distinct TMC farms in the same seed provides exponential utility!
         let distinct_count = distinct_farm_types.len();
         let synergy_multiplier = if distinct_count > 1 {
             1.0 + 0.20 * (distinct_count as f64 - 1.0)
@@ -423,15 +502,14 @@ impl AicEngine {
             1.0
         };
 
-        // Nether 8:1 Transit Logistics:
-        // Measure real transit distance from the cubiomes-verified world spawn point
-        let spawn = overworld_gen
-            .get_world_spawn()
-            .map(|(sx, sz)| SpawnPoint::new(sx as i64, sz as i64, true))
-            .unwrap_or_default();
+        // Nether 8:1 Transit Logistics using cubiomes::estimateSpawn
+        let spawn = estimate_world_spawn_cubiomes(&overworld_gen);
         let primary_dist_ow = spawn_distance(primary_center.0, primary_center.1, spawn);
         let nether_dist = primary_dist_ow / 8.0;
-        let nether_hub = (primary_center.0 / 8, primary_center.1 / 8);
+        let nether_hub = (
+            primary_center.0.div_euclid(8),
+            primary_center.1.div_euclid(8),
+        );
 
         // Smooth Sigmoid decay: negligible friction under 250 Nether blocks (~2000 OW blocks)
         let logistics_factor =
@@ -455,8 +533,6 @@ impl AicEngine {
         };
 
         // Optimal 3D Elevated AFK Sweet Spot coordinate:
-        // Uses actual primary base surface Y + sqrt(128^2 - mec^2) to minimize
-        // underground cave mob spawning and perimeter clearing effort.
         let primary_base_y = witch_avg_y.unwrap_or_else(|| {
             overworld_gen.get_surface_height(primary_center.0 as i32, primary_center.1 as i32)
         }) as i64;
@@ -468,17 +544,17 @@ impl AicEngine {
         };
         let afk_sweet_spot = (primary_center.0, optimal_afk_y, primary_center.1);
 
-        // Slime Heatmap around primary center
         let slime_heatmap = self.generate_slime_heatmap(seed, primary_center.0, primary_center.1);
 
-        // Generate Human-Readable Technical Viability Summary
         let technical_summary = format!(
-            "等級: {} | 總評分: {:.1} (基礎 {:.1} × 綜效 {:.2}x × 交通 {:.2}x) | 主農場3D高空掛機點: ({}, {}, {}) | 地獄樞紐通道: ({}, 120, {}) [下界距離: {:.0}m]",
+            "等級: {} | 總評分: {:.1} (基礎 {:.1} × 綜效 {:.2}x × 交通 {:.2}x) | 出生點: ({}, {}, {}) [主世界距離: {:.0}m] | 主農場3D高空掛機點: ({}, {}, {}) | 地獄樞紐通道: ({}, 120, {}) [下界距離: {:.0}m]",
             tier_grade,
             final_total_score,
             base_total_score,
             synergy_multiplier,
             logistics_factor,
+            spawn.x, spawn.y, spawn.z,
+            primary_dist_ow,
             afk_sweet_spot.0, afk_sweet_spot.1, afk_sweet_spot.2,
             nether_hub.0, nether_hub.1,
             nether_dist
@@ -490,6 +566,9 @@ impl AicEngine {
             tier_grade,
             afk_sweet_spot,
             nether_hub_coords: nether_hub,
+            world_spawn: (spawn.x, spawn.y, spawn.z),
+            spawn_distance_blocks: primary_dist_ow,
+            fortress_ssv_coverage,
             synergy_multiplier,
             logistics_factor,
             structures,
@@ -549,5 +628,65 @@ impl AicEngine {
         center_z: i64,
     ) -> Option<SlimeHeatmapDto> {
         crate::features::slime::generate_slime_heatmap(world_seed, center_x, center_z)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_estimate_spawn_matches_cubiomes_and_is_deterministic() {
+        let gen = BiomeGenerator::new_with_version(
+            95701492956686685u64,
+            Dimension::Overworld,
+            GameVersion::V1_21,
+        );
+        let sp1 = estimate_world_spawn_cubiomes(&gen);
+        let sp2 = estimate_world_spawn_cubiomes(&gen);
+        assert_eq!(sp1, sp2);
+        assert!(sp1.is_exact);
+        assert_eq!(
+            gen.estimate_world_spawn(),
+            Some((sp1.x as i32, sp1.z as i32))
+        );
+        assert!((-64..=320).contains(&sp1.y));
+    }
+
+    #[test]
+    fn test_sample_nether_ssv_coverage_bounds() {
+        let nether = BiomeGenerator::new_with_version(42u64, Dimension::Nether, GameVersion::V1_21);
+        let (ssv, warped) = nether.sample_nether_ssv_coverage(0, 0, 128, 16);
+        assert!((0.0..=1.0).contains(&ssv));
+        assert!((0.0..=1.0).contains(&warped));
+        assert!(ssv + warped <= 1.0 + 1e-9);
+
+        let ow = BiomeGenerator::new_with_version(42u64, Dimension::Overworld, GameVersion::V1_21);
+        assert_eq!(ow.sample_nether_ssv_coverage(0, 0, 128, 16), (0.0, 0.0));
+    }
+
+    #[test]
+    fn test_aic_evaluation_populates_real_heights_spawn_and_ssv() {
+        let engine = AicEngine::new(AicConfig {
+            version: GameVersion::V1_21,
+            scan_radius_regions: 4,
+            max_afk_radius: AFK_RADIUS,
+        });
+        let eval = engine.evaluate_seed(95701492956686685);
+        assert!(eval.spawn_distance_blocks >= 0.0);
+        assert!((-64..=320).contains(&eval.world_spawn.1));
+        for s in &eval.structures {
+            if let Some(y) = s.y {
+                assert!(
+                    (-64..=320).contains(&y),
+                    "structure {} y={} out of 1.21 bounds",
+                    s.kind,
+                    y
+                );
+            }
+        }
+        if let Some(cov) = eval.fortress_ssv_coverage {
+            assert!((0.0..=1.0).contains(&cov));
+        }
     }
 }

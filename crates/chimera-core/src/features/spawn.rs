@@ -12,9 +12,8 @@
 //! 5. The active "spawn chunks" are centered on the chunk containing the spawn point
 //!    (19x19 chunks in 1.12–1.20.4; configurable in 1.20.5+ with default radius 2).
 
-use crate::features::biome::BiomeGenerator;
+use crate::features::biome::{BiomeGenerator, Dimension};
 use crate::features::version::GameVersion;
-use crate::lcg::JavaRng;
 use serde::{Deserialize, Serialize};
 
 /// Represents a computed or estimated world spawn point.
@@ -132,22 +131,27 @@ pub fn find_world_spawn_from_biome_gen(
     })
 }
 
-/// Fast spawn estimation when full biome simulation is not needed or enabled.
-///
-/// Under normal seed generation, world spawn is generally within 256 blocks of (0, 0).
-/// This provides a fast zero-overhead deterministic estimate for early filtering.
+/// Estimates the world spawn point using `cubiomes::estimateSpawn` and samples its surface height.
 #[must_use]
-pub fn estimate_world_spawn_fast(seed: i64, _version: GameVersion) -> SpawnPoint {
-    let mut rng = JavaRng::from_seed(seed);
-    // Minecraft draws pseudo-random offset within a bounded range
-    let fuzz_x = ((rng.next_int_bounded(64) as i64) - 32) * 4;
-    let fuzz_z = ((rng.next_int_bounded(64) as i64) - 32) * 4;
-    SpawnPoint {
-        x: fuzz_x,
-        y: 64,
-        z: fuzz_z,
-        is_exact: false,
+pub fn estimate_world_spawn_cubiomes(biome_gen: &BiomeGenerator) -> SpawnPoint {
+    if let Some((sx, sz)) = biome_gen.estimate_world_spawn() {
+        let sy = biome_gen.get_surface_height(sx, sz);
+        SpawnPoint {
+            x: sx as i64,
+            y: sy,
+            z: sz as i64,
+            is_exact: true,
+        }
+    } else {
+        SpawnPoint::default()
     }
+}
+
+/// Estimates the world spawn point via `cubiomes::estimateSpawn` for the given seed and version.
+#[must_use]
+pub fn estimate_world_spawn_fast(seed: i64, version: GameVersion) -> SpawnPoint {
+    let gen = BiomeGenerator::new_with_version(seed as u64, Dimension::Overworld, version);
+    estimate_world_spawn_cubiomes(&gen)
 }
 
 /// Computes Euclidean 2D distance in blocks from `(x, z)` to the world spawn point.
@@ -230,7 +234,12 @@ mod tests {
         let sp1 = estimate_world_spawn_fast(42, GameVersion::V1_21);
         let sp2 = estimate_world_spawn_fast(42, GameVersion::V1_21);
         assert_eq!(sp1, sp2);
-        assert!(sp1.x.abs() <= 128);
-        assert!(sp1.z.abs() <= 128);
+        assert!(sp1.is_exact);
+        let gen = BiomeGenerator::new_with_version(42u64, Dimension::Overworld, GameVersion::V1_21);
+        assert_eq!(
+            gen.estimate_world_spawn(),
+            Some((sp1.x as i32, sp1.z as i32))
+        );
+        assert!((-64..=320).contains(&sp1.y));
     }
 }

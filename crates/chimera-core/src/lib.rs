@@ -12,6 +12,7 @@
 )]
 
 pub mod error;
+pub mod export;
 pub mod features;
 pub mod ipc;
 pub mod lcg;

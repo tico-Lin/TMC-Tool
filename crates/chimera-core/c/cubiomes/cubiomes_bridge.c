@@ -74,6 +74,14 @@ int cubiomes_get_world_spawn(const CubiomesContext* ctx, int* out_x, int* out_z)
     return 0;
 }
 
+int cubiomes_estimate_spawn(const CubiomesContext* ctx, int* out_x, int* out_z) {
+    if (!ctx || !out_x || !out_z) return -1;
+    Pos spawn = estimateSpawn(&ctx->g, NULL);
+    *out_x = spawn.x;
+    *out_z = spawn.z;
+    return 0;
+}
+
 int cubiomes_render_biome_tile(
     const CubiomesContext* ctx,
     int scale,

@@ -290,6 +290,27 @@ fn cmd_get_structures_in_bounds(
     )
 }
 
+#[tauri::command]
+fn cmd_export_seed_report(
+    candidates: Vec<SeedInfoDto>,
+    version: String,
+    format: String,
+) -> Result<String, String> {
+    use chimera_core::export::{format_reports_csv, format_reports_json, SeedReport};
+    let reports: Vec<SeedReport> = candidates
+        .iter()
+        .map(|dto| SeedReport::from_dto(dto, &version))
+        .collect();
+    match format.trim().to_ascii_lowercase().as_str() {
+        "csv" => Ok(format_reports_csv(&reports)),
+        "json" => format_reports_json(&reports).map_err(|e| format!("JSON export error: {}", e)),
+        other => Err(format!(
+            "Unsupported export format '{}'. Expected 'csv' or 'json'.",
+            other
+        )),
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -305,6 +326,7 @@ pub fn run() {
             cmd_get_biome_info,
             cmd_get_world_spawn,
             cmd_get_structures_in_bounds,
+            cmd_export_seed_report,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
@@ -403,5 +425,32 @@ mod tests {
         .expect("Modular 1.16.5 inspection should succeed");
         assert_eq!(mod_116.len(), 1);
         assert_eq!(mod_116[0].seed, seed_val);
+    }
+
+    #[test]
+    fn test_cmd_export_seed_report_json_and_csv() {
+        let dto = SeedInfoDto {
+            seed: 95701492956686685,
+            score: 888.8,
+            tier_grade: Some("S".into()),
+            afk_sweet_spot: Some((-16, 128, 24)),
+            nether_coords: Some((-2, 3)),
+            ..Default::default()
+        };
+
+        let json = cmd_export_seed_report(vec![dto.clone()], "1.21".into(), "json".into())
+            .expect("json export should succeed");
+        assert!(json.contains("\"tp_command\": \"/tp @s -16 128 24\""));
+        assert!(json.contains("\"afk_center\""));
+        assert!(json.contains("\"nether_portal\""));
+        assert!(json.contains("/execute in minecraft:the_nether run tp @s -2 120 3"));
+
+        let csv = cmd_export_seed_report(vec![dto], "1.21".into(), "csv".into())
+            .expect("csv export should succeed");
+        assert!(csv.contains("seed,version,tier_grade,score,afk_x,afk_y,afk_z,nether_x,nether_y,nether_z,tp_command,nether_tp_command,summary"));
+        assert!(csv.contains("95701492956686685,1.21,S,888.8,-16,128,24,-2,120,3,"));
+        assert!(csv.contains("/tp @s -16 128 24"));
+
+        assert!(cmd_export_seed_report(vec![], "1.21".into(), "xml".into()).is_err());
     }
 }

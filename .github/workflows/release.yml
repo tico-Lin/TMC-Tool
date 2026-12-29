@@ -1,0 +1,195 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-cli:
+    name: Build CLI (${{ matrix.archive_name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            archive_name: linux-x86_64
+            ext: tar.gz
+            bin: chimera
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            archive_name: windows-x86_64
+            ext: zip
+            bin: chimera.exe
+          - os: macos-14
+            target: aarch64-apple-darwin
+            archive_name: macos-aarch64
+            ext: tar.gz
+            bin: chimera
+          - os: macos-14
+            target: x86_64-apple-darwin
+            archive_name: macos-x86_64
+            ext: tar.gz
+            bin: chimera
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: cli-${{ matrix.target }}
+
+      - name: Build chimera-cli (release)
+        run: cargo build --release -p chimera-cli --target ${{ matrix.target }}
+
+      - name: Package CLI archive (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          VERSION="${GITHUB_REF_NAME:-dev}"
+          PKG_NAME="chimera-cli-${VERSION}-${{ matrix.archive_name }}"
+          mkdir -p "dist/${PKG_NAME}"
+          cp "target/${{ matrix.target }}/release/${{ matrix.bin }}" "dist/${PKG_NAME}/"
+          cp README.md "dist/${PKG_NAME}/"
+          tar -czf "dist/${PKG_NAME}.tar.gz" -C dist "${PKG_NAME}"
+          rm -rf "dist/${PKG_NAME}"
+
+      - name: Package CLI archive (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $version = if ($env:GITHUB_REF_NAME) { $env:GITHUB_REF_NAME } else { "dev" }
+          $pkgName = "chimera-cli-$version-${{ matrix.archive_name }}"
+          New-Item -ItemType Directory -Force -Path "dist\$pkgName" | Out-Null
+          Copy-Item "target\${{ matrix.target }}\release\${{ matrix.bin }}" "dist\$pkgName\"
+          Copy-Item "README.md" "dist\$pkgName\"
+          Compress-Archive -Path "dist\$pkgName" -DestinationPath "dist\$pkgName.zip"
+          Remove-Item -Recurse -Force "dist\$pkgName"
+
+      - name: Upload CLI artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: cli-${{ matrix.archive_name }}
+          path: dist/*.${{ matrix.ext }}
+
+  build-tauri:
+    name: Build Tauri (${{ matrix.archive_name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            archive_name: linux-x86_64
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            archive_name: windows-x86_64
+          - os: macos-14
+            target: aarch64-apple-darwin
+            archive_name: macos-aarch64
+          - os: macos-14
+            target: x86_64-apple-darwin
+            archive_name: macos-x86_64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Linux Tauri dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libappindicator3-dev \
+            librsvg2-dev \
+            patchelf
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: crates/chimera-gui/package-lock.json
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: tauri-${{ matrix.target }}
+
+      - name: Install frontend dependencies
+        working-directory: crates/chimera-gui
+        run: npm ci
+
+      - name: Build Tauri desktop bundle
+        working-directory: crates/chimera-gui
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+        run: npx tauri build --target ${{ matrix.target }}
+
+      - name: Collect desktop installers (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          mkdir -p dist-gui
+          BUNDLE_DIR="target/${{ matrix.target }}/release/bundle"
+          find "${BUNDLE_DIR}" -type f \( -name "*.deb" -o -name "*.rpm" -o -name "*.AppImage" -o -name "*.dmg" \) -exec cp {} dist-gui/ \;
+          ls -la dist-gui
+
+      - name: Collect desktop installers (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "dist-gui" | Out-Null
+          $bundleDir = "target\${{ matrix.target }}\release\bundle"
+          Get-ChildItem -Path $bundleDir -Recurse -File | Where-Object { $_.Extension -eq ".msi" -or $_.Name -like "*-setup.exe" } | Copy-Item -Destination "dist-gui\"
+          Get-ChildItem "dist-gui"
+
+      - name: Upload Tauri installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: gui-${{ matrix.archive_name }}
+          path: dist-gui/*
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [build-cli, build-tauri]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate SHA256 checksums
+        working-directory: release-assets
+        run: |
+          ls -la
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          files: release-assets/*

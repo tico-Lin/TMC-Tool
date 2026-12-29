@@ -240,6 +240,103 @@ impl BiomeGenerator {
         self.native.get_world_spawn()
     }
 
+    /// Estimates the world spawn coordinates `(x, z)` via `cubiomes::estimateSpawn`.
+    /// Returns `None` for non-Overworld dimensions.
+    #[must_use]
+    pub fn estimate_world_spawn(&self) -> Option<(i32, i32)> {
+        if self.dimension != Dimension::Overworld {
+            return None;
+        }
+        self.native.estimate_world_spawn()
+    }
+
+    /// Samples average approximate surface height over a circular region centered at `(center_x, center_z)`.
+    #[must_use]
+    pub fn sample_area_avg_height(
+        &self,
+        center_x: i32,
+        center_z: i32,
+        radius: i32,
+        step: i32,
+    ) -> f64 {
+        let step = step.max(4);
+        let radius = radius.max(0);
+        let r_sq = (radius as i64) * (radius as i64);
+        let mut sum = 0i64;
+        let mut count = 0u64;
+
+        let mut dx = -radius;
+        while dx <= radius {
+            let mut dz = -radius;
+            while dz <= radius {
+                if (dx as i64) * (dx as i64) + (dz as i64) * (dz as i64) <= r_sq {
+                    sum += self.get_surface_height(center_x + dx, center_z + dz) as i64;
+                    count += 1;
+                }
+                dz += step;
+            }
+            dx += step;
+        }
+
+        if count == 0 {
+            self.get_surface_height(center_x, center_z) as f64
+        } else {
+            sum as f64 / count as f64
+        }
+    }
+
+    /// Samples circular coverage fractions `(soul_sand_valley_ratio, warped_forest_ratio)`
+    /// in `[0.0, 1.0]` around `(center_x, center_z)` at `y = 64` for a Nether generator.
+    /// Returns `(0.0, 0.0)` for non-Nether dimensions.
+    #[must_use]
+    pub fn sample_nether_ssv_coverage(
+        &self,
+        center_x: i32,
+        center_z: i32,
+        radius: i32,
+        step: i32,
+    ) -> (f64, f64) {
+        if self.dimension != Dimension::Nether {
+            return (0.0, 0.0);
+        }
+        let step = step.max(4);
+        let radius = radius.max(0);
+        let r_sq = (radius as i64) * (radius as i64);
+        let mut total = 0u64;
+        let mut ssv_hits = 0u64;
+        let mut warped_hits = 0u64;
+
+        let mut dx = -radius;
+        while dx <= radius {
+            let mut dz = -radius;
+            while dz <= radius {
+                if (dx as i64) * (dx as i64) + (dz as i64) * (dz as i64) <= r_sq {
+                    match self.get_biome_at(center_x + dx, 64, center_z + dz) {
+                        BiomeID::SoulSandValley => ssv_hits += 1,
+                        BiomeID::WarpedForest => warped_hits += 1,
+                        _ => {}
+                    }
+                    total += 1;
+                }
+                dz += step;
+            }
+            dx += step;
+        }
+
+        if total == 0 {
+            match self.get_biome_at(center_x, 64, center_z) {
+                BiomeID::SoulSandValley => (1.0, 0.0),
+                BiomeID::WarpedForest => (0.0, 1.0),
+                _ => (0.0, 0.0),
+            }
+        } else {
+            (
+                ssv_hits as f64 / total as f64,
+                warped_hits as f64 / total as f64,
+            )
+        }
+    }
+
     /// Finds viable Nether Fortresses within `[min_x..=max_x, min_z..=max_z]` via `cubiomes`.
     /// Returns an empty vector if this generator is not initialized for `Dimension::Nether`.
     #[must_use]
@@ -321,6 +418,7 @@ pub mod native {
             block_z: i32,
         ) -> i32;
         fn cubiomes_get_world_spawn(g: *const Generator, out_x: *mut i32, out_z: *mut i32) -> i32;
+        fn cubiomes_estimate_spawn(g: *const Generator, out_x: *mut i32, out_z: *mut i32) -> i32;
         fn cubiomes_get_approx_height(g: *const Generator, block_x: i32, block_z: i32) -> i32;
         fn cubiomes_find_structures_in_bounds(
             g: *mut Generator,
@@ -393,6 +491,17 @@ pub mod native {
             let mut sx = 0i32;
             let mut sz = 0i32;
             let ret = unsafe { cubiomes_get_world_spawn(self.generator_ptr, &mut sx, &mut sz) };
+            if ret == 0 {
+                Some((sx, sz))
+            } else {
+                None
+            }
+        }
+
+        pub fn estimate_world_spawn(&self) -> Option<(i32, i32)> {
+            let mut sx = 0i32;
+            let mut sz = 0i32;
+            let ret = unsafe { cubiomes_estimate_spawn(self.generator_ptr, &mut sx, &mut sz) };
             if ret == 0 {
                 Some((sx, sz))
             } else {
