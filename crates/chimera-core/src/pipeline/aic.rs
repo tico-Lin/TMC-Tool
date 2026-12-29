@@ -1,16 +1,17 @@
 //! # Autonomous Intelligent Calculation (AIC) Engine
 //!
-//! Fully algorithmic, autonomous TMC seed evaluation pipeline.
-//! Evaluates Minecraft seeds end-to-end without requiring manual weight guessing:
-//! - Stage A: Affine & Algebraic Fast LCG Pruning & Junction Geometry
-//! - Stage I: Infrastructure Physics, Pack Spawning LC Heights, Mob-Cap Suppression, & Nether Transit
-//! - Stage C: Comprehensive Autonomous Total Scoring, Synergy Multiplier, & Tier Grading
+//! Autonomous TMC seed evaluation pipeline backed by `cubiomes` as the single
+//! source of truth for biomes, terrain surface heights, world spawn, and
+//! Nether Fortress locations.
+//!
+//! Experimental/inaccurate MC 1.18–1.21 modules (legacy LCG dungeons and
+//! unsimulated stronghold portal eye counts) are strictly excluded from scoring.
 
+use crate::features::biome::{BiomeGenerator, BiomeID, Dimension};
 use crate::features::geometry::AFK_RADIUS;
 use crate::features::pieces::HeuristicFortressApproximator;
 use crate::features::slime::{slime_density_map, SlimeGrid};
-use crate::features::spawn::{estimate_world_spawn_fast, spawn_distance};
-use crate::features::stronghold::find_highest_eye_stronghold;
+use crate::features::spawn::{spawn_distance, SpawnPoint};
 use crate::features::structures::StructureKind;
 use crate::features::version::GameVersion;
 use crate::ipc::{ModuleScoreDto, SeedInfoDto, SlimeHeatmapDto, StructureDto};
@@ -77,9 +78,13 @@ impl AicEngine {
         Self { config }
     }
 
-    /// Autonomously evaluate a seed across all AIC stages.
+    /// Autonomously evaluate a seed across all verified AIC stages.
     pub fn evaluate_seed(&self, seed: i64) -> AicEvaluation {
-        let seed48 = (seed as u64) & crate::lcg::constants::MASK;
+        let seed64 = seed as u64;
+        let seed48 = seed64 & crate::lcg::constants::MASK;
+        let overworld_gen =
+            BiomeGenerator::new_with_version(seed64, Dimension::Overworld, self.config.version);
+
         let mut structures = Vec::new();
         let mut score_breakdown = Vec::new();
         let mut distinct_farm_types = Vec::new();
@@ -89,7 +94,8 @@ impl AicEngine {
         // STAGE 1: Witch Hut Cluster Evaluation (Pack Spawning & MEC)
         // -------------------------------------------------------------
         let (witch_count, witch_positions, witch_mec, witch_center) =
-            self.find_optimal_cluster(seed48, StructureKind::WitchHut);
+            self.find_optimal_cluster(seed48, StructureKind::WitchHut, &overworld_gen);
+        let mut witch_avg_y: Option<i32> = None;
 
         if witch_count > 0 {
             distinct_farm_types.push("WitchHut");
@@ -102,8 +108,17 @@ impl AicEngine {
                 .powf(1.1);
             let geom_factor = 0.75 + 0.25 * geom_eff;
 
-            // Pack spawn height efficiency: sea level Y=64 gets 1.0; low swamp water Y=62 gets bonus
-            let avg_y = 64i32; // Standard swamp sea level
+            // Real approximate terrain height per hut via cubiomes::mapApproxHeight
+            let witch_heights: Vec<i32> = witch_positions
+                .iter()
+                .map(|(px, pz)| overworld_gen.get_surface_height(*px as i32, *pz as i32))
+                .collect();
+            let avg_y = (witch_heights.iter().map(|&h| h as f64).sum::<f64>()
+                / witch_heights.len() as f64)
+                .round() as i32;
+            witch_avg_y = Some(avg_y);
+
+            // Pack spawn height efficiency: sea level Y=64 gets 1.0; lower terrain gets bonus
             let height_bonus = 1.0 + (64 - avg_y).max(0) as f64 * 0.05;
 
             let score = base_output * geom_factor * height_bonus;
@@ -114,13 +129,14 @@ impl AicEngine {
                     kind: format!("witch_hut_{}", i + 1),
                     x: *px,
                     z: *pz,
-                    y: Some(avg_y),
+                    y: Some(witch_heights[i]),
                     count: Some(witch_count),
                     details: Some(format!(
-                        "Hut {} of {} (MEC 半徑: {:.1}m)",
+                        "Hut {} of {} (MEC 半徑: {:.1}m, Y={})",
                         i + 1,
                         witch_count,
-                        witch_mec
+                        witch_mec,
+                        witch_heights[i]
                     )),
                 });
             }
@@ -130,9 +146,10 @@ impl AicEngine {
                 raw_value: witch_count as f64,
                 weighted_score: score,
                 details: format!(
-                    "{}-連女巫小屋聚落 (MEC={:.1}m, 物理生怪效率={:.2}x)",
+                    "{}-連女巫小屋聚落 (MEC={:.1}m, 平均Y={}, 物理生怪效率={:.2}x)",
                     witch_count,
                     witch_mec,
+                    avg_y,
                     geom_factor * height_bonus
                 ),
             });
@@ -142,7 +159,7 @@ impl AicEngine {
         // STAGE 2: Ocean Monument Cluster Evaluation
         // -------------------------------------------------------------
         let (monument_count, monument_positions, monument_mec, _monument_center) =
-            self.find_optimal_cluster(seed48, StructureKind::OceanMonument);
+            self.find_optimal_cluster(seed48, StructureKind::OceanMonument, &overworld_gen);
 
         if monument_count > 0 {
             distinct_farm_types.push("OceanMonument");
@@ -155,11 +172,12 @@ impl AicEngine {
             base_total_score += score;
 
             for (i, (px, pz)) in monument_positions.iter().enumerate() {
+                let my = overworld_gen.get_surface_height(*px as i32, *pz as i32);
                 structures.push(StructureDto {
                     kind: format!("ocean_monument_{}", i + 1),
                     x: *px,
                     z: *pz,
-                    y: Some(64),
+                    y: Some(my),
                     count: Some(monument_count),
                     details: Some(format!(
                         "Monument {} of {} (MEC 半徑: {:.1}m)",
@@ -185,7 +203,7 @@ impl AicEngine {
         // STAGE 3: Pillager Outpost (Village Interference Clearance)
         // -------------------------------------------------------------
         let (_outpost_count, outpost_positions, _outpost_mec, _outpost_center) =
-            self.find_optimal_cluster(seed48, StructureKind::PillagerOutpost);
+            self.find_optimal_cluster(seed48, StructureKind::PillagerOutpost, &overworld_gen);
 
         // Filter outposts with natural village collision within 160m (10 chunks)
         let valid_outposts: Vec<(i64, i64)> = outpost_positions
@@ -201,11 +219,12 @@ impl AicEngine {
             base_total_score += score;
 
             for (i, (px, pz)) in valid_outposts.iter().enumerate() {
+                let oy = overworld_gen.get_surface_height(*px as i32, *pz as i32);
                 structures.push(StructureDto {
                     kind: format!("pillager_outpost_{}", i + 1),
                     x: *px,
                     z: *pz,
-                    y: Some(72),
+                    y: Some(oy),
                     count: Some(count),
                     details: Some(format!(
                         "前哨站 {} of {} (已排除天然村莊干擾)",
@@ -226,81 +245,141 @@ impl AicEngine {
         // -------------------------------------------------------------
         // STAGE 4: Nether Fortress & Wither Skeleton Spawning Topo
         // -------------------------------------------------------------
+        let nether_gen =
+            BiomeGenerator::new_with_version(seed64, Dimension::Nether, self.config.version);
+        let nether_radius = (self.config.scan_radius_regions * 64).max(1024);
+        let real_fortresses = nether_gen.find_nether_fortresses_in_bounds(
+            -nether_radius,
+            nether_radius,
+            -nether_radius,
+            nether_radius,
+        );
+
+        let mut best_fortress: Option<(
+            i32,
+            i32,
+            BiomeID,
+            f64,
+            u32,
+            u32,
+            Vec<(i64, i32, i64)>,
+            bool,
+        )> = None;
+        let mut best_key: (i64, i64) = (i64::MIN, i64::MIN);
         let mut fortress_gen = HeuristicFortressApproximator::new();
-        fortress_gen.evaluate(0, 0, seed48);
-        let crossroads = fortress_gen.crossroads_count;
-        if crossroads >= 2 {
-            distinct_farm_types.push("NetherFortress");
-            // Biome suppression bonus: Soul Sand Valley has low hostile cap, elevating wither skeleton spawns
-            let ssv_bonus = 1.6f64;
+
+        for (fx, fz) in real_fortresses {
+            let biome = nether_gen.get_biome_at(fx, 64, fz);
+            let ssv_bonus = if biome == BiomeID::SoulSandValley {
+                1.6
+            } else {
+                1.0
+            };
+            fortress_gen.evaluate(fx >> 4, fz >> 4, seed48);
+            let crossroads = fortress_gen.crossroads_count;
             let base_output = (crossroads as f64).powf(1.4) * 35.0;
-            let score = base_output * ssv_bonus;
-            base_total_score += score;
-
-            structures.push(StructureDto {
-                kind: "nether_fortress".into(),
-                x: 8,
-                z: 8,
-                y: Some(64),
-                count: Some(crossroads),
-                details: Some(format!(
-                    "{} 個凋靈骷髏生成十字路口 [Nether Fortress]",
-                    crossroads
-                )),
-            });
-
-            score_breakdown.push(ModuleScoreDto {
-                module_type: "FortressCrossroads".into(),
-                raw_value: crossroads as f64,
-                weighted_score: score,
-                details: format!(
-                    "{} 個交叉路口堡壘 (SSV 刷怪上限抑制加成={:.1}x)",
-                    crossroads, ssv_bonus
-                ),
-            });
+            let cr_score = (base_output * ssv_bonus).round() as i64;
+            let dist_sq = (fx as i64) * (fx as i64) + (fz as i64) * (fz as i64);
+            let key = (cr_score, -dist_sq);
+            if key > best_key {
+                best_key = key;
+                let duals = fortress_gen.find_dual_blaze_spawners(32.0);
+                let spawner_coords = fortress_gen
+                    .spawner_locations
+                    .iter()
+                    .map(|sp| (sp.x, sp.y, sp.z))
+                    .collect();
+                best_fortress = Some((
+                    fx,
+                    fz,
+                    biome,
+                    ssv_bonus,
+                    crossroads,
+                    fortress_gen.blaze_spawners_count,
+                    spawner_coords,
+                    !duals.is_empty(),
+                ));
+            }
         }
 
-        let blaze_spawners = fortress_gen.blaze_spawners_count;
-        if blaze_spawners > 0 {
-            distinct_farm_types.push("BlazeSpawner");
-            let duals = fortress_gen.find_dual_blaze_spawners(32.0);
-            let dual_mult = if !duals.is_empty() { 1.5 } else { 1.0 };
-            let blaze_score = (blaze_spawners as f64).powf(1.3) * 40.0 * dual_mult;
-            base_total_score += blaze_score;
+        if let Some((fx, fz, biome, ssv_bonus, crossroads, blaze_spawners, spawners, has_dual)) =
+            best_fortress
+        {
+            if crossroads >= 2 {
+                distinct_farm_types.push("NetherFortress");
+                let base_output = (crossroads as f64).powf(1.4) * 35.0;
+                let score = base_output * ssv_bonus;
+                base_total_score += score;
 
-            if let Some(sp) = fortress_gen.spawner_locations.first() {
+                let biome_label = if biome == BiomeID::SoulSandValley {
+                    "SoulSandValley, SSV 加成 1.6x"
+                } else {
+                    "非靈魂沙谷, 無 SSV 加成 1.0x"
+                };
+
                 structures.push(StructureDto {
-                    kind: "blaze_spawner".into(),
-                    x: sp.x,
-                    z: sp.z,
-                    y: Some(sp.y),
-                    count: Some(blaze_spawners),
+                    kind: "nether_fortress".into(),
+                    x: fx as i64,
+                    z: fz as i64,
+                    y: Some(64),
+                    count: Some(crossroads),
                     details: Some(format!(
-                        "{} 個烈焰人刷怪籠 [Blaze Spawner]{}",
-                        blaze_spawners,
-                        if !duals.is_empty() {
-                            " (具備單一掛機點雙刷怪籠!)"
-                        } else {
-                            ""
-                        }
+                        "{} 個凋靈骷髏生成十字路口 [Nether Fortress] ({:?})",
+                        crossroads, biome
                     )),
+                });
+
+                score_breakdown.push(ModuleScoreDto {
+                    module_type: "FortressCrossroads".into(),
+                    raw_value: crossroads as f64,
+                    weighted_score: score,
+                    details: format!(
+                        "{} 個交叉路口堡壘 ({}, {}) [{}]",
+                        crossroads, fx, fz, biome_label
+                    ),
                 });
             }
 
-            score_breakdown.push(ModuleScoreDto {
-                module_type: "BlazeSpawner".into(),
-                raw_value: blaze_spawners as f64,
-                weighted_score: blaze_score,
-                details: format!(
-                    "{} 個烈焰人刷怪籠{}",
-                    blaze_spawners,
-                    if !duals.is_empty() {
-                        " (雙刷怪籠有效距離加成 1.5x)"
-                    } else {
-                        ""
-                    }
-                ),
-            });
+            if blaze_spawners > 0 {
+                distinct_farm_types.push("BlazeSpawner");
+                let dual_mult = if has_dual { 1.5 } else { 1.0 };
+                let blaze_score = (blaze_spawners as f64).powf(1.3) * 40.0 * dual_mult;
+                base_total_score += blaze_score;
+
+                if let Some(&(sx, sy, sz)) = spawners.first() {
+                    structures.push(StructureDto {
+                        kind: "blaze_spawner".into(),
+                        x: sx,
+                        z: sz,
+                        y: Some(sy),
+                        count: Some(blaze_spawners),
+                        details: Some(format!(
+                            "{} 個烈焰人刷怪籠 [Blaze Spawner]{}",
+                            blaze_spawners,
+                            if has_dual {
+                                " (具備單一掛機點雙刷怪籠!)"
+                            } else {
+                                ""
+                            }
+                        )),
+                    });
+                }
+
+                score_breakdown.push(ModuleScoreDto {
+                    module_type: "BlazeSpawner".into(),
+                    raw_value: blaze_spawners as f64,
+                    weighted_score: blaze_score,
+                    details: format!(
+                        "{} 個烈焰人刷怪籠{}",
+                        blaze_spawners,
+                        if has_dual {
+                            " (雙刷怪籠有效距離加成 1.5x)"
+                        } else {
+                            ""
+                        }
+                    ),
+                });
+            }
         }
 
         // -------------------------------------------------------------
@@ -334,86 +413,7 @@ impl AicEngine {
         }
 
         // -------------------------------------------------------------
-        // STAGE 5.5: Overworld Dungeon Spawner Cluster
-        // -------------------------------------------------------------
-        let spawn_est = estimate_world_spawn_fast(seed, self.config.version);
-        let scx = (spawn_est.x >> 4) as i32;
-        let scz = (spawn_est.z >> 4) as i32;
-        let dungeons = crate::features::dungeon::scan_region_dungeons(
-            seed,
-            self.config.version,
-            scx - 2,
-            scz - 2,
-            5,
-            5,
-        );
-        let clusters = crate::features::dungeon::find_spawner_clusters(&dungeons, 16.0, &[], 2);
-        if let Some(best) = clusters.first() {
-            distinct_farm_types.push("MultiSpawner");
-            let spawner_score = (best.count as f64).powf(1.6) * 30.0;
-            base_total_score += spawner_score;
-            let mob_types = best
-                .dungeons
-                .iter()
-                .map(|d| d.mob.name())
-                .collect::<Vec<_>>()
-                .join("+");
-
-            structures.push(StructureDto {
-                kind: "multi_spawner".into(),
-                x: best.afk_spot.0,
-                z: best.afk_spot.2,
-                y: Some(best.afk_spot.1),
-                count: Some(best.count as u32),
-                details: Some(format!(
-                    "{} 連刷怪籠 [{}] (掛機點: {}, {}, {})",
-                    best.count, mob_types, best.afk_spot.0, best.afk_spot.1, best.afk_spot.2
-                )),
-            });
-
-            score_breakdown.push(ModuleScoreDto {
-                module_type: "MultiSpawner".into(),
-                raw_value: best.count as f64,
-                weighted_score: spawner_score,
-                details: format!(
-                    "{} 連地牢刷怪籠 [{}] (最大距離: {:.1}m, 評分: {:.1})",
-                    best.count, mob_types, best.max_afk_distance, spawner_score
-                ),
-            });
-        }
-
-        // -------------------------------------------------------------
-        // STAGE 6: Stronghold 12-Eye Portal
-        // -------------------------------------------------------------
-        if let Some((sh, eyes)) = find_highest_eye_stronghold(seed, self.config.version, 3) {
-            if eyes >= 2 {
-                let portal_score = (eyes as f64 / 12.0).powi(2) * 200.0;
-                base_total_score += portal_score;
-                structures.push(StructureDto {
-                    kind: "stronghold".into(),
-                    x: sh.block_x,
-                    z: sh.block_z,
-                    y: Some(32),
-                    count: Some(eyes),
-                    details: Some(format!(
-                        "天然要塞傳送門: {}/12 顆終界之眼預填 (環 {}, 距起點 {:.0}m)",
-                        eyes, sh.ring, sh.distance_from_origin
-                    )),
-                });
-                score_breakdown.push(ModuleScoreDto {
-                    module_type: "TwelveEyePortal".into(),
-                    raw_value: eyes as f64,
-                    weighted_score: portal_score,
-                    details: format!(
-                        "天然要塞傳送門: {}/12 顆終界之眼預填 (環 {}, 距起點 {:.0}m)",
-                        eyes, sh.ring, sh.distance_from_origin
-                    ),
-                });
-            }
-        }
-
-        // -------------------------------------------------------------
-        // STAGE 7: Synergy Multiplier & Logistics Feasibility
+        // STAGE 6: Synergy Multiplier & Logistics Feasibility
         // -------------------------------------------------------------
         // Cross-Farm Hub Synergy: having multiple distinct TMC farms in the same seed provides exponential utility!
         let distinct_count = distinct_farm_types.len();
@@ -424,8 +424,11 @@ impl AicEngine {
         };
 
         // Nether 8:1 Transit Logistics:
-        // Measure real transit distance from the calculated world spawn point
-        let spawn = estimate_world_spawn_fast(seed, self.config.version);
+        // Measure real transit distance from the cubiomes-verified world spawn point
+        let spawn = overworld_gen
+            .get_world_spawn()
+            .map(|(sx, sz)| SpawnPoint::new(sx as i64, sz as i64, true))
+            .unwrap_or_default();
         let primary_dist_ow = spawn_distance(primary_center.0, primary_center.1, spawn);
         let nether_dist = primary_dist_ow / 8.0;
         let nether_hub = (primary_center.0 / 8, primary_center.1 / 8);
@@ -437,7 +440,7 @@ impl AicEngine {
         let final_total_score = base_total_score * synergy_multiplier * logistics_factor;
 
         // -------------------------------------------------------------
-        // STAGE 8: Autonomous TMC Tier Grade Assignment
+        // STAGE 7: Autonomous TMC Tier Grade Assignment
         // -------------------------------------------------------------
         let tier_grade = if final_total_score >= 1200.0 || witch_count >= 4 || monument_count >= 4 {
             "S+".to_string()
@@ -452,13 +455,16 @@ impl AicEngine {
         };
 
         // Optimal 3D Elevated AFK Sweet Spot coordinate:
-        // Calculates optimal sky platform elevation Y = 64 + sqrt(128^2 - mec^2) to minimize
+        // Uses actual primary base surface Y + sqrt(128^2 - mec^2) to minimize
         // underground cave mob spawning and perimeter clearing effort.
+        let primary_base_y = witch_avg_y.unwrap_or_else(|| {
+            overworld_gen.get_surface_height(primary_center.0 as i32, primary_center.1 as i32)
+        }) as i64;
         let optimal_afk_y = if witch_count >= 2 && witch_mec > 0.0 && witch_mec < 127.0 {
             let max_elevation = (128.0 * 128.0 - witch_mec * witch_mec).sqrt() - 3.0;
-            64i64 + (max_elevation.max(0.0) as i64)
+            primary_base_y + (max_elevation.max(0.0) as i64)
         } else {
-            64i64
+            primary_base_y
         };
         let afk_sweet_spot = (primary_center.0, optimal_afk_y, primary_center.1);
 
@@ -493,11 +499,12 @@ impl AicEngine {
         }
     }
 
-    /// Finds the optimal multi-structure cluster and calculates its Welzl MEC and geometric center, verified by biome.
+    /// Finds the optimal multi-structure cluster and calculates its Welzl MEC and geometric center, verified by cubiomes biome.
     fn find_optimal_cluster(
         &self,
         seed48: u64,
         kind: StructureKind,
+        biome_gen: &BiomeGenerator,
     ) -> (u32, Vec<(i64, i64)>, f64, (i64, i64)) {
         let res = crate::features::structures::find_structure_cluster(
             seed48,
@@ -509,11 +516,6 @@ impl AicEngine {
         if res.count == 0 {
             return (0, Vec::new(), 0.0, (0, 0));
         }
-        let biome_gen = crate::features::biome::BiomeGenerator::new_with_version(
-            seed48,
-            crate::features::biome::Dimension::Overworld,
-            self.config.version,
-        );
         let valid_positions: Vec<(i64, i64)> = res
             .positions
             .into_iter()

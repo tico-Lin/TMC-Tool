@@ -35,6 +35,11 @@ fn chunk_offsets_from_seed48(seed48: u64, chunk_range: u32) -> (u32, u32) {
 #[inline(always)]
 fn next_int_bounded_step(state: u64, bound: u32) -> (u64, u32) {
     let mut s = state;
+    if bound.is_power_of_two() {
+        s = s.wrapping_mul(A).wrapping_add(C) & MASK;
+        let bits = s >> (48 - 31);
+        return (s, ((bound as u64 * bits) >> 31) as u32);
+    }
     loop {
         s = s.wrapping_mul(A).wrapping_add(C) & MASK;
         let bits = (s >> (48 - 31)) as i32;

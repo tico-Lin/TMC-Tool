@@ -72,8 +72,10 @@ pub enum ScoringModule {
         y_weight: f64,
     },
 
-    /// Multi-spawner overlap: find dungeons where multiple spawners
-    /// are within player activation range.
+    /// Multi-spawner overlap (**deprecated / disabled in production scoring**).
+    ///
+    /// Legacy dungeon LCG placement does not match MC 1.18–1.21 (`Xoroshiro128++` + cave checks).
+    /// Kept solely for JSON schema backward compatibility.
     MultiSpawner {
         weight: f64,
         #[serde(default = "default_base_exponent")]
@@ -130,7 +132,10 @@ pub enum ScoringModule {
     /// Distance from world spawn penalty.
     DistancePenalty { weight: f64 },
 
-    /// 12-eye stronghold portal bonus.
+    /// 12-eye stronghold portal bonus (**deprecated / disabled in production scoring**).
+    ///
+    /// Portal eye pre-activation does not simulate stronghold jigsaw/piece layout in MC 1.18–1.21.
+    /// Kept solely for JSON schema backward compatibility.
     TwelveEyePortal { weight: f64 },
 }
 
@@ -191,7 +196,6 @@ impl SearchGoalProfile {
         Self {
             modules: vec![
                 ScoringModule::DistancePenalty { weight: 2.0 },
-                ScoringModule::TwelveEyePortal { weight: 200.0 }, // max ~200
                 ScoringModule::FortressCrossroads {
                     weight: 30.0,
                     base_exponent: 1.5,

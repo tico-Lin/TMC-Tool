@@ -212,8 +212,8 @@ pub fn run_search(
                         .unwrap_or((32, 8));
                     let chunk_range = spacing - sep;
                     let block_offset = pipeline.config.structure.block_offset() as i32;
-                    let max_dist_sq =
-                        (pipeline.config.max_afk_radius * pipeline.config.max_afk_radius) as f32;
+                    let max_dist = pipeline.config.max_afk_radius * 2.0;
+                    let max_dist_sq = (max_dist * max_dist) as f32;
 
                     s.scan_range(
                         chunk_start,

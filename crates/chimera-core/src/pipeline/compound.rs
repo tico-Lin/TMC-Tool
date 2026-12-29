@@ -8,7 +8,6 @@ use crate::features::pieces::HeuristicFortressApproximator;
 use crate::features::scoring::{ModuleResult, ScoringModule, SearchGoalProfile};
 use crate::features::slime::{slime_density_map, SlimeGrid};
 use crate::features::spawn::{estimate_world_spawn_fast, spawn_distance};
-use crate::features::stronghold::find_highest_eye_stronghold;
 use crate::features::structures::StructureKind;
 use crate::ipc::{ModuleScoreDto, SeedInfoDto, SlimeHeatmapDto, StructureDto};
 use crate::pipeline::tier0::{tier0_check_seed, QuadSearchConfig, StructureType};
@@ -435,37 +434,55 @@ impl CompoundPipeline {
             }
             SearchProfile::SoulSandFortress { min_crossroads } => {
                 let min_cr = *min_crossroads;
+                let nether_gen = crate::features::biome::BiomeGenerator::new_with_version(
+                    seed48,
+                    crate::features::biome::Dimension::Nether,
+                    self.version,
+                );
+                let real_fortresses =
+                    nether_gen.find_nether_fortresses_in_bounds(-1024, 1024, -1024, 1024);
                 let mut fortress_gen = HeuristicFortressApproximator::new();
-                fortress_gen.evaluate(0, 0, seed48);
-                if fortress_gen.crossroads_count >= min_cr {
-                    let score = fortress_gen.crossroads_count as f64 * 35.0;
+                let mut best: Option<(i32, i32, u32)> = None;
+                for (fx, fz) in real_fortresses {
+                    let biome = nether_gen.get_biome_at(fx, 64, fz);
+                    if biome != crate::features::biome::BiomeID::SoulSandValley {
+                        continue;
+                    }
+                    fortress_gen.evaluate(fx >> 4, fz >> 4, seed48);
+                    let cr = fortress_gen.crossroads_count;
+                    if cr >= min_cr && best.is_none_or(|(_, _, prev_cr)| cr > prev_cr) {
+                        best = Some((fx, fz, cr));
+                    }
+                }
+                if let Some((fx, fz, cr)) = best {
+                    let score = cr as f64 * 35.0;
                     results.push(SeedInfoDto {
                         seed: seed48 as i64,
                         structures: vec![StructureDto {
                             kind: "nether_fortress".into(),
-                            x: 8,
-                            z: 8,
+                            x: fx as i64,
+                            z: fz as i64,
                             y: Some(64),
-                            count: Some(fortress_gen.crossroads_count),
+                            count: Some(cr),
                             details: Some(format!(
-                                "Crossroads: {} [Nether Fortress]",
-                                fortress_gen.crossroads_count
+                                "Crossroads: {} [Nether Fortress, SoulSandValley]",
+                                cr
                             )),
                         }],
                         module_scores: vec![ModuleScoreDto {
                             module_type: "FortressCrossroads".into(),
-                            raw_value: fortress_gen.crossroads_count as f64,
+                            raw_value: cr as f64,
                             weighted_score: score,
                             details: format!(
-                                "{} crossroads fortress (score={:.1})",
-                                fortress_gen.crossroads_count, score
+                                "{} crossroads SSV fortress at ({}, {}) (score={:.1})",
+                                cr, fx, fz, score
                             ),
                         }],
                         slime_heatmap: self.generate_slime_heatmap(seed48 as i64, 0, 0),
                         score,
                         tier_grade: Some("A".into()),
-                        afk_sweet_spot: Some((8, 64, 8)),
-                        nether_coords: Some((1, 1)),
+                        afk_sweet_spot: Some((fx as i64, 64, fz as i64)),
+                        nether_coords: Some((fx as i64, fz as i64)),
                         synergy_multiplier: Some(1.0),
                     });
                 }
@@ -903,94 +920,92 @@ impl CompoundPipeline {
                         }
                     }
                 }
-                ScoringModule::MultiSpawner {
-                    weight,
-                    base_exponent,
-                    activation_range,
-                    mob_filter,
-                    min_count,
-                } => {
-                    let dungeons = crate::features::dungeon::scan_region_dungeons(
-                        world_seed as i64,
-                        self.version,
-                        -3,
-                        -3,
-                        6,
-                        6,
-                    );
-                    let clusters = crate::features::dungeon::find_spawner_clusters(
-                        &dungeons,
-                        *activation_range,
-                        mob_filter,
-                        *min_count as usize,
-                    );
-                    if let Some(best) = clusters.first() {
-                        let count = best.count as u32;
-                        let raw = ScoringModule::exponential_score(*base_exponent, count);
-                        let weighted = raw * weight;
-                        total_score += weighted;
-                        if best_afk_center.is_none() {
-                            best_afk_center =
-                                Some((best.afk_spot.0, best.afk_spot.1 as i64, best.afk_spot.2));
-                        }
-
-                        let mob_summary = best
-                            .dungeons
-                            .iter()
-                            .map(|d| d.mob.name())
-                            .collect::<Vec<_>>()
-                            .join("+");
-                        all_structures.push(StructureDto {
-                            kind: "multi_spawner".into(),
-                            x: best.afk_spot.0,
-                            z: best.afk_spot.2,
-                            y: Some(best.afk_spot.1),
-                            count: Some(count),
-                            details: Some(format!(
-                                "{}-spawner cluster [{}] (AFK: {}, {}, {})",
-                                count,
-                                mob_summary,
-                                best.afk_spot.0,
-                                best.afk_spot.1,
-                                best.afk_spot.2
-                            )),
-                        });
-
-                        all_module_results.push(ModuleResult {
-                            module_type: "MultiSpawner".into(),
-                            raw_value: count as f64,
-                            weighted_score: weighted,
-                            details: format!("{}-spawner cluster [{}] (AFK: {}, {}, {}, max_dist={:.1}m, score={:.1})",
-                                count, mob_summary, best.afk_spot.0, best.afk_spot.1, best.afk_spot.2, best.max_afk_distance, weighted),
-                        });
-                    }
+                ScoringModule::MultiSpawner { .. } => {
+                    // Disabled in production scoring: legacy LCG dungeon placement does not match
+                    // MC 1.18–1.21 (Xoroshiro128++ decorator RNG and cave checks).
                 }
                 ScoringModule::FortressCrossroads {
                     weight,
                     base_exponent,
                     min_crossroads,
-                    ..
+                    biome_bonus,
+                    required_biome,
                 } => {
+                    let nether_gen = crate::features::biome::BiomeGenerator::new_with_version(
+                        world_seed,
+                        crate::features::biome::Dimension::Nether,
+                        self.version,
+                    );
+                    let real_fortresses =
+                        nether_gen.find_nether_fortresses_in_bounds(-1024, 1024, -1024, 1024);
                     let mut fortress_gen = HeuristicFortressApproximator::new();
-                    fortress_gen.evaluate(0, 0, seed48);
-                    let cr = fortress_gen.crossroads_count;
-                    if cr >= *min_crossroads {
-                        let raw = ScoringModule::exponential_score(*base_exponent, cr);
-                        let weighted = raw * weight;
+                    let mut best: Option<(
+                        i32,
+                        i32,
+                        u32,
+                        crate::features::biome::BiomeID,
+                        f64,
+                        f64,
+                    )> = None;
+
+                    for (fx, fz) in real_fortresses {
+                        let biome = nether_gen.get_biome_at(fx, 64, fz);
+                        if let Some(req) = required_biome.as_deref() {
+                            let req_id = match req.trim().to_ascii_lowercase().as_str() {
+                                "soul_sand_valley" | "soulsandvalley" => {
+                                    Some(crate::features::biome::BiomeID::SoulSandValley)
+                                }
+                                "warped_forest" | "warpedforest" => {
+                                    Some(crate::features::biome::BiomeID::WarpedForest)
+                                }
+                                "nether_wastes" | "netherwastes" => {
+                                    Some(crate::features::biome::BiomeID::NetherWastes)
+                                }
+                                "crimson_forest" | "crimsonforest" => {
+                                    Some(crate::features::biome::BiomeID::CrimsonForest)
+                                }
+                                "basalt_deltas" | "basaltdeltas" => {
+                                    Some(crate::features::biome::BiomeID::BasaltDeltas)
+                                }
+                                _ => None,
+                            };
+                            if let Some(expected) = req_id {
+                                if biome != expected {
+                                    continue;
+                                }
+                            }
+                        }
+
+                        fortress_gen.evaluate(fx >> 4, fz >> 4, seed48);
+                        let cr = fortress_gen.crossroads_count;
+                        if cr >= *min_crossroads {
+                            let mult = biome_bonus.multiplier_for(biome);
+                            let raw = ScoringModule::exponential_score(*base_exponent, cr);
+                            let weighted = raw * weight * mult;
+                            if best.is_none_or(|(_, _, _, _, _, prev_w)| weighted > prev_w) {
+                                best = Some((fx, fz, cr, biome, mult, weighted));
+                            }
+                        }
+                    }
+
+                    if let Some((fx, fz, cr, biome, mult, weighted)) = best {
                         total_score += weighted;
                         all_structures.push(StructureDto {
                             kind: "nether_fortress".into(),
-                            x: 8,
-                            z: 8,
+                            x: fx as i64,
+                            z: fz as i64,
                             y: Some(64),
                             count: Some(cr),
-                            details: Some(format!("{} crossroads", cr)),
+                            details: Some(format!("{} crossroads ({:?})", cr, biome)),
                         });
                         all_module_results.push(ModuleResult {
                             module_type: "FortressCrossroads".into(),
                             raw_value: cr as f64,
                             weighted_score: weighted,
-                            details: format!("{} crossroads (score={:.1})", cr, weighted),
+                            details: format!(
+                                "{} crossroads at ({}, {}) [{:?}, {:.1}x] (score={:.1})",
+                                cr, fx, fz, biome, mult, weighted
+                            ),
                         });
                     }
                 }
@@ -999,32 +1014,50 @@ impl CompoundPipeline {
                     base_exponent,
                     min_count,
                 } => {
+                    let nether_gen = crate::features::biome::BiomeGenerator::new_with_version(
+                        world_seed,
+                        crate::features::biome::Dimension::Nether,
+                        self.version,
+                    );
+                    let real_fortresses =
+                        nether_gen.find_nether_fortresses_in_bounds(-1024, 1024, -1024, 1024);
                     let mut fortress_gen = HeuristicFortressApproximator::new();
-                    fortress_gen.evaluate(0, 0, seed48);
-                    let spawners = fortress_gen.blaze_spawners_count;
-                    if spawners >= *min_count {
-                        let raw = ScoringModule::exponential_score(*base_exponent, spawners);
-                        let duals = fortress_gen.find_dual_blaze_spawners(32.0);
-                        let dual_bonus = if !duals.is_empty() { 1.5 } else { 1.0 };
-                        let weighted = raw * weight * dual_bonus;
+                    let mut best: Option<(i32, i32, u32, f64, String)> = None;
+
+                    for (fx, fz) in real_fortresses {
+                        fortress_gen.evaluate(fx >> 4, fz >> 4, seed48);
+                        let spawners = fortress_gen.blaze_spawners_count;
+                        if spawners >= *min_count {
+                            let raw = ScoringModule::exponential_score(*base_exponent, spawners);
+                            let duals = fortress_gen.find_dual_blaze_spawners(32.0);
+                            let dual_bonus = if !duals.is_empty() { 1.5 } else { 1.0 };
+                            let weighted = raw * weight * dual_bonus;
+                            if best
+                                .as_ref()
+                                .is_none_or(|(_, _, _, prev_w, _)| weighted > *prev_w)
+                            {
+                                let dual_text = if let Some((_, _, dist, afk)) = duals.first() {
+                                    format!(
+                                        " [雙刷怪籠距離={:.1}m, AFK點=({}, {}, {})]",
+                                        dist, afk.0, afk.1, afk.2
+                                    )
+                                } else {
+                                    String::new()
+                                };
+                                best = Some((fx, fz, spawners, weighted, dual_text));
+                            }
+                        }
+                    }
+
+                    if let Some((fx, fz, spawners, weighted, dual_text)) = best {
                         total_score += weighted;
-                        let dual_text = if let Some((_, _, dist, afk)) = duals.first() {
-                            format!(
-                                " [雙刷怪籠距離={:.1}m, AFK點=({}, {}, {})]",
-                                dist, afk.0, afk.1, afk.2
-                            )
-                        } else {
-                            String::new()
-                        };
                         all_module_results.push(ModuleResult {
                             module_type: "BlazeSpawner".into(),
                             raw_value: spawners as f64,
                             weighted_score: weighted,
                             details: format!(
-                                "{}-blaze spawner fortress{}{}",
-                                spawners,
-                                dual_text,
-                                format!(" (score={:.1})", weighted)
+                                "{}-blaze spawner fortress at ({}, {}){} (score={:.1})",
+                                spawners, fx, fz, dual_text, weighted
                             ),
                         });
                     }
@@ -1061,20 +1094,9 @@ impl CompoundPipeline {
                         });
                     }
                 }
-                ScoringModule::TwelveEyePortal { weight } => {
-                    let best_sh = find_highest_eye_stronghold(world_seed as i64, self.version, 3);
-                    if let Some((sh, eyes)) = best_sh {
-                        if eyes >= 2 {
-                            let weighted = (eyes as f64 / 12.0) * weight;
-                            total_score += weighted;
-                            all_module_results.push(ModuleResult {
-                                module_type: "TwelveEyePortal".into(),
-                                raw_value: eyes as f64,
-                                weighted_score: weighted,
-                                details: format!("{}/12 eyes activated at Stronghold ({}, {}) [ring {}] (score={:.1})", eyes, sh.block_x, sh.block_z, sh.ring, weighted),
-                            });
-                        }
-                    }
+                ScoringModule::TwelveEyePortal { .. } => {
+                    // Disabled in production scoring: portal eye estimation does not simulate
+                    // stronghold jigsaw/piece layout or portal room RNG in MC 1.18–1.21.
                 }
                 ScoringModule::DistancePenalty { weight } => {
                     if !all_structures.is_empty() {

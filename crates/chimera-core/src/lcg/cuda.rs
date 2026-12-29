@@ -68,6 +68,9 @@ pub fn partition_seed_range(start_seed: u64, end_seed: u64, partitions: usize) -
     ranges
 }
 
+#[cfg(feature = "cuda")]
+static PANIC_HOOK_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// Returns the number of accessible CUDA-capable GPU devices.
 ///
 /// Uses `CudaDevice::count()` which calls `cuDeviceGetCount` directly,
@@ -80,6 +83,7 @@ pub fn get_cuda_device_count() -> usize {
         // CudaDevice::count() internally calls result::init().unwrap(),
         // which panics if no CUDA driver is installed at all — catch that
         // and suppress the panic output.
+        let _guard = PANIC_HOOK_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let prev_hook = std::panic::take_hook();
         std::panic::set_hook(Box::new(|_| {}));
         let result = std::panic::catch_unwind(|| CudaDevice::count().unwrap_or(0).max(0) as usize);
@@ -117,10 +121,14 @@ impl CudaSearcher {
     pub fn new_with_device(device_ordinal: usize) -> crate::error::Result<Self> {
         // cudarc 0.10.0 has internal unwrap()s in CudaDevice::new() that can
         // panic on invalid devices. Temporarily suppress panic output and catch them.
-        let prev_hook = std::panic::take_hook();
-        std::panic::set_hook(Box::new(|_| {})); // silence panic messages
-        let result = std::panic::catch_unwind(|| CudaDevice::new(device_ordinal));
-        std::panic::set_hook(prev_hook); // restore the original hook
+        let result = {
+            let _guard = PANIC_HOOK_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+            let prev_hook = std::panic::take_hook();
+            std::panic::set_hook(Box::new(|_| {})); // silence panic messages
+            let r = std::panic::catch_unwind(|| CudaDevice::new(device_ordinal));
+            std::panic::set_hook(prev_hook); // restore the original hook
+            r
+        };
 
         let dev = result
             .map_err(|_| crate::error::ChimeraError::Cuda(

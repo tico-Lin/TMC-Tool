@@ -1,5 +1,6 @@
 pub mod biome;
 pub mod bounds;
+#[cfg(feature = "experimental")]
 pub mod dungeon;
 pub mod geometry;
 pub mod pieces;

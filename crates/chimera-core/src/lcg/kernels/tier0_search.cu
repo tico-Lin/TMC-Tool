@@ -12,6 +12,11 @@ extern "C" {
 
 __device__ __forceinline__ unsigned int next_int_bounded(unsigned long long* state, unsigned int bound) {
     unsigned long long s = *state;
+    if ((bound & (bound - 1)) == 0) {
+        s = (s * A + C) & MASK;
+        *state = s;
+        return (unsigned int)(((unsigned long long)bound * (s >> 17)) >> 31);
+    }
     while (true) {
         s = (s * A + C) & MASK;
         int bits = (int)(s >> 17);
@@ -51,7 +56,9 @@ __global__ void tier0_search(
     unsigned long long* results,
     unsigned int* result_count
 ) {
-    unsigned int idx = blockIdx.x * blockDim.x + threadIdx.x;
+    unsigned long long idx =
+        (unsigned long long)blockIdx.x * (unsigned long long)blockDim.x +
+        (unsigned long long)threadIdx.x;
     if (idx >= args.count) return;
     
     unsigned long long seed48 = (args.start_seed + idx) & MASK;
