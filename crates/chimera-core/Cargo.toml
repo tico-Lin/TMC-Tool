@@ -1,6 +1,6 @@
 [package]
 name    = "chimera-core"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 authors = ["Project Chimera Contributors"]
 description = "High-performance Minecraft Java Edition seed-finding engine"

@@ -530,7 +530,7 @@ checksum = "f079e83a288787bcd14a6aea84cee5c87a67c5a3e660c30f557a3d24761b3527"
 
 [[package]]
 name = "chimera-cli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "chimera-core",
@@ -545,7 +545,7 @@ dependencies = [
 
 [[package]]
 name = "chimera-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "cc",
  "criterion",
@@ -560,7 +560,7 @@ dependencies = [
 
 [[package]]
 name = "chimera-gui"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chimera-core",
  "serde",
