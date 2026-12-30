@@ -1,15 +1,17 @@
-//! # Dungeon (Monster Room) & Multi-Spawner Locator
+//! # Dungeon (Monster Room) & Multi-Spawner Locator (Experimental)
 //!
-//! Reimplementation of Minecraft Java Edition's `MonsterRoomFeature` decorator logic.
-//! Dungeons generate during chunk decoration with 8 placement attempts per chunk.
-//! This module locates candidate dungeons, evaluates mob types (Skeleton, Zombie, Spider),
-//! and identifies Multi-Spawner Clusters (Dual, Triple, and Quad Spawners) that can be
-//! simultaneously activated from a single player AFK sphere.
+//! > **Warning — Inaccurate in Minecraft Java Edition 1.18–1.21:**
+//! > This module uses the legacy 48-bit Java LCG decorator formula and does NOT
+//! > simulate MC 1.18+ `Xoroshiro128++` worldgen RNG, underground cave/air placement
+//! > checks, or solid wall validation. Coordinates returned here are **not** guaranteed
+//! > to exist in-game and are excluded from production scoring pipelines.
+//!
+//! Kept behind `--features experimental` solely for historical/legacy experimentation.
 
-use serde::{Deserialize, Serialize};
-use crate::lcg::JavaRng;
-use crate::lcg::constants::MASK;
 use crate::features::version::GameVersion;
+use crate::lcg::constants::MASK;
+use crate::lcg::JavaRng;
+use serde::{Deserialize, Serialize};
 
 /// Mob types spawned by dungeon monster rooms in vanilla Minecraft.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -63,15 +65,23 @@ pub struct SpawnerCluster {
 /// - Positions sample X and Z with offsets `rng.nextInt(16) + 8`.
 /// - Y is chosen uniformly across the underground height range.
 /// - Mob roll: 0 -> Skeleton (25%), 1 or 2 -> Zombie (50%), 3 -> Spider (25%).
+#[deprecated(
+    since = "0.2.0",
+    note = "Inaccurate in MC 1.18-1.21: uses legacy LCG without Xoroshiro128++ or cave placement checks. Excluded from production scoring."
+)]
 #[must_use]
-pub fn get_chunk_dungeons(seed: i64, version: GameVersion, chunk_x: i32, chunk_z: i32) -> Vec<Dungeon> {
+pub fn get_chunk_dungeons(
+    seed: i64,
+    version: GameVersion,
+    chunk_x: i32,
+    chunk_z: i32,
+) -> Vec<Dungeon> {
     let mut rng = JavaRng::from_seed(seed);
     let a = rng.next_long() | 1;
     let b = rng.next_long() | 1;
 
-    let chunk_seed = ((chunk_x as i64).wrapping_mul(a)
-        ^ (chunk_z as i64).wrapping_mul(b)
-        ^ seed) & (MASK as i64);
+    let chunk_seed = ((chunk_x as i64).wrapping_mul(a) ^ (chunk_z as i64).wrapping_mul(b) ^ seed)
+        & (MASK as i64);
 
     let mut decor_rng = JavaRng::from_seed(chunk_seed);
     let mut dungeons = Vec::with_capacity(8);
@@ -115,7 +125,12 @@ pub fn get_chunk_dungeons(seed: i64, version: GameVersion, chunk_x: i32, chunk_z
 }
 
 /// Scans a region of chunks for all candidate dungeons.
+#[deprecated(
+    since = "0.2.0",
+    note = "Inaccurate in MC 1.18-1.21: uses legacy LCG without Xoroshiro128++ or cave placement checks. Excluded from production scoring."
+)]
 #[must_use]
+#[allow(deprecated)]
 pub fn scan_region_dungeons(
     seed: i64,
     version: GameVersion,
@@ -140,6 +155,10 @@ pub fn scan_region_dungeons(
 /// - A mob spawner activates when the player is within 16.0 blocks spherical Euclidean distance.
 /// - Two spawners can be activated together if their distance is $\le 32.0$ blocks (midpoint AFK).
 /// - For 3 or more spawners, the optimal AFK position is evaluated and checked against the 16.0 block radius.
+#[deprecated(
+    since = "0.2.0",
+    note = "Inaccurate in MC 1.18-1.21: operates on legacy LCG dungeon candidates without cave placement checks. Excluded from production scoring."
+)]
 #[must_use]
 pub fn find_spawner_clusters(
     dungeons: &[Dungeon],
@@ -243,6 +262,7 @@ fn euclidean_dist(x1: i64, y1: i32, z1: i64, x2: i64, y2: i32, z2: i64) -> f64 {
 }
 
 #[cfg(test)]
+#[allow(deprecated)]
 mod tests {
     use super::*;
 
@@ -331,10 +351,13 @@ mod tests {
         };
 
         let clusters_skel = find_spawner_clusters(&[d1, d2], 16.0, &["skeleton".into()], 2);
-        assert_eq!(clusters_skel.len(), 0, "Zombie should be excluded by filter");
+        assert_eq!(
+            clusters_skel.len(),
+            0,
+            "Zombie should be excluded by filter"
+        );
 
         let clusters_all = find_spawner_clusters(&[d1, d2], 16.0, &[], 2);
         assert_eq!(clusters_all.len(), 1);
     }
 }
-

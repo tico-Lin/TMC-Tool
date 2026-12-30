@@ -1,30 +1,43 @@
 //! # Stronghold Locator and Concentric Ring Geometry
 //!
-//! Reimplementation of Minecraft Java Edition's 128-stronghold placement algorithm.
-//! Since Minecraft 1.9+, strongholds are arranged in 8 concentric rings around the origin:
-//! - Ring 0:  3 strongholds, ~1,280 to ~2,816 blocks from origin (120° apart)
-//! - Ring 1:  6 strongholds, ~4,352 to ~5,888 blocks from origin (60° apart)
-//! - Ring 2: 10 strongholds, ~7,424 to ~8,960 blocks from origin (36° apart)
-//! - Ring 3: 15 strongholds, ~10,496 to ~12,032 blocks
-//! - Ring 4: 21 strongholds, ~13,568 to ~15,104 blocks
-//! - Ring 5: 28 strongholds, ~16,640 to ~18,176 blocks
-//! - Ring 6: 36 strongholds, ~19,712 to ~21,248 blocks
-//! - Ring 7:  9 strongholds, ~22,784 to ~24,320 blocks
-//! Total: 128 strongholds.
+//! Uses `cubiomes`'s `initFirstStronghold` / `nextStronghold` (including authentic
+//! biome alignment via `locateBiome` and staircase chunk offset `(4, 4)`) as the
+//! single source of truth for Minecraft Java Edition stronghold coordinates.
 //!
-//! Because Java's PRNG (`java.util.Random`) stores only 48 bits of state,
-//! the initial chunk positions of strongholds depend solely on the 48-bit structure seed!
+//! Portal Eye pre-activation estimation helpers are isolated behind the
+//! `experimental` feature and deprecated because they do not simulate stronghold
+//! piece layout or portal room RNG state in MC 1.18–1.21.
 
-use serde::{Deserialize, Serialize};
-use std::f64::consts::TAU;
-use crate::lcg::JavaRng;
+use crate::features::biome::native::Generator;
+use crate::features::biome::{BiomeGenerator, Dimension};
 use crate::features::version::GameVersion;
+use serde::{Deserialize, Serialize};
 
 /// Number of strongholds in each of the 8 concentric rings (1.9+).
 pub const STRONGHOLD_RING_COUNTS: [usize; 8] = [3, 6, 10, 15, 21, 28, 36, 9];
 pub const TOTAL_STRONGHOLDS: usize = 128;
 
-/// Information about a computed stronghold placement.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct BridgeStrongholdPos {
+    index: i32,
+    ring: i32,
+    index_in_ring: i32,
+    x: i32,
+    z: i32,
+}
+
+extern "C" {
+    fn cubiomes_get_strongholds(
+        ctx: *const Generator,
+        mc_version: i32,
+        seed: u64,
+        out: *mut BridgeStrongholdPos,
+        max_out: i32,
+    ) -> i32;
+}
+
+/// Information about a biome-aligned stronghold placement.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct StrongholdLocation {
     /// Overall stronghold index (0..127)
@@ -36,70 +49,53 @@ pub struct StrongholdLocation {
     /// Chunk coordinates
     pub chunk_x: i32,
     pub chunk_z: i32,
-    /// Center block coordinates
+    /// Staircase block coordinates (`(chunk_x * 16 + 4, chunk_z * 16 + 4)`)
     pub block_x: i64,
     pub block_z: i64,
     /// Approximate distance in blocks from world origin (0, 0)
     pub distance_from_origin: f64,
 }
 
-/// Generates stronghold candidate locations for a given seed.
-///
-/// In vanilla Java Edition 1.9+, all 128 strongholds are generated sequentially.
-/// `limit` can be used to only generate the first N strongholds (e.g. 3 for inner ring,
-/// or 12 for the first two rings) for high throughput seed scanning.
+/// Generates biome-aligned stronghold locations for a given 64-bit world seed
+/// via `cubiomes::initFirstStronghold` / `cubiomes::nextStronghold`.
 #[must_use]
 pub fn get_strongholds(seed: i64, version: GameVersion, limit: usize) -> Vec<StrongholdLocation> {
-    let mut rng = JavaRng::from_seed(seed);
-    let target_count = match version {
-        GameVersion::V1_12_2 | GameVersion::V1_16_5 | GameVersion::V1_18_2 | GameVersion::V1_20_4 | GameVersion::V1_21 => {
-            limit.min(TOTAL_STRONGHOLDS)
-        }
-    };
-
+    let target_count = limit.min(TOTAL_STRONGHOLDS);
     if target_count == 0 {
         return Vec::new();
     }
 
-    let mut strongholds = Vec::with_capacity(target_count);
-    let mut angle = rng.next_double() * TAU;
-    let mut overall_index = 0usize;
+    let biome_gen = BiomeGenerator::new_with_version(seed as u64, Dimension::Overworld, version);
+    let mut buf = vec![BridgeStrongholdPos::default(); target_count];
+    let count = unsafe {
+        cubiomes_get_strongholds(
+            biome_gen.native_ptr(),
+            version.to_cubiomes_version(),
+            seed as u64,
+            buf.as_mut_ptr(),
+            target_count as i32,
+        )
+    };
+    let valid_n = (count.max(0) as usize).min(target_count);
 
-    for (ring_idx, &ring_count) in STRONGHOLD_RING_COUNTS.iter().enumerate() {
-        let center_distance_chunks = (4.0 + 6.0 * (ring_idx as f64)) * 32.0;
-        let angle_step = TAU / (ring_count as f64);
-
-        for index_in_ring in 0..ring_count {
-            if overall_index >= target_count {
-                return strongholds;
+    buf[..valid_n]
+        .iter()
+        .map(|p| {
+            let block_x = p.x as i64;
+            let block_z = p.z as i64;
+            let distance_from_origin = ((block_x * block_x + block_z * block_z) as f64).sqrt();
+            StrongholdLocation {
+                index: p.index as usize,
+                ring: p.ring as usize,
+                index_in_ring: p.index_in_ring as usize,
+                chunk_x: p.x >> 4,
+                chunk_z: p.z >> 4,
+                block_x,
+                block_z,
+                distance_from_origin,
             }
-
-            // Individual radial jitter per stronghold
-            let distance_chunks = center_distance_chunks + (rng.next_double() - 0.5) * 32.0 * 2.5;
-            let cx = (angle.cos() * distance_chunks).round() as i32;
-            let cz = (angle.sin() * distance_chunks).round() as i32;
-
-            let bx = (cx as i64) * 16 + 8;
-            let bz = (cz as i64) * 16 + 8;
-            let dist = ((bx * bx + bz * bz) as f64).sqrt();
-
-            strongholds.push(StrongholdLocation {
-                index: overall_index,
-                ring: ring_idx,
-                index_in_ring,
-                chunk_x: cx,
-                chunk_z: cz,
-                block_x: bx,
-                block_z: bz,
-                distance_from_origin: dist,
-            });
-
-            angle += angle_step;
-            overall_index += 1;
-        }
-    }
-
-    strongholds
+        })
+        .collect()
 }
 
 /// Finds the stronghold closest to the specified target block coordinates.
@@ -119,23 +115,28 @@ pub fn find_nearest_stronghold(
     })
 }
 
-/// Computes the number of pre-activated Eyes of Ender (0..12) in the portal room
-/// of the specified stronghold.
+/// **Experimental & inaccurate in MC 1.18–1.21.**
 ///
-/// In vanilla Java Edition, each of the 12 frame blocks has a 10% chance
-/// (`rng.next_float() < 0.10`) of containing an Eye of Ender.
-/// The LCG state is derived from the world seed and the stronghold's chunk position,
-/// matching vanilla Minecraft's `setPopulationSeed` structure piece generation.
+/// Approximates pre-activated Eyes of Ender (0..12) from a chunk seed without
+/// simulating stronghold jigsaw/piece layout or the portal room's actual RNG
+/// state. It must NOT be used in production scoring or reported to players as
+/// verified vanilla data.
+#[cfg(feature = "experimental")]
+#[deprecated(
+    since = "0.2.0",
+    note = "Inaccurate in MC 1.18-1.21: does not simulate stronghold piece layout or portal room RNG state. Excluded from production scoring."
+)]
 #[must_use]
 pub fn estimate_portal_eyes(seed: i64, stronghold: &StrongholdLocation) -> u32 {
-    let mut rng = JavaRng::from_seed(seed);
+    let mut rng = crate::lcg::JavaRng::from_seed(seed);
     let a = rng.next_long() | 1;
     let b = rng.next_long() | 1;
     let chunk_seed = ((stronghold.chunk_x as i64).wrapping_mul(a)
         ^ (stronghold.chunk_z as i64).wrapping_mul(b)
-        ^ seed) & (crate::lcg::constants::MASK as i64);
+        ^ seed)
+        & (crate::lcg::constants::MASK as i64);
 
-    let mut piece_rng = JavaRng::from_seed(chunk_seed);
+    let mut piece_rng = crate::lcg::JavaRng::from_seed(chunk_seed);
     let mut eyes = 0u32;
     for _ in 0..12 {
         if piece_rng.next_float() < 0.10 {
@@ -145,8 +146,17 @@ pub fn estimate_portal_eyes(seed: i64, stronghold: &StrongholdLocation) -> u32 {
     eyes
 }
 
-/// Computes the portal eye count for all strongholds up to `limit`.
+/// **Experimental & inaccurate in MC 1.18–1.21.**
+///
+/// Calls the deprecated [`estimate_portal_eyes`] heuristic across strongholds
+/// up to `limit`. Excluded from production scoring.
+#[cfg(feature = "experimental")]
+#[deprecated(
+    since = "0.2.0",
+    note = "Inaccurate in MC 1.18-1.21: does not simulate stronghold piece layout or portal room RNG state. Excluded from production scoring."
+)]
 #[must_use]
+#[allow(deprecated)]
 pub fn find_all_stronghold_portal_eyes(
     seed: i64,
     version: GameVersion,
@@ -162,8 +172,17 @@ pub fn find_all_stronghold_portal_eyes(
         .collect()
 }
 
-/// Finds the stronghold with the highest number of active portal eyes up to `limit`.
+/// **Experimental & inaccurate in MC 1.18–1.21.**
+///
+/// Calls [`find_all_stronghold_portal_eyes`] and returns the stronghold with
+/// the highest heuristic eye count. Excluded from production scoring.
+#[cfg(feature = "experimental")]
+#[deprecated(
+    since = "0.2.0",
+    note = "Inaccurate in MC 1.18-1.21: does not simulate stronghold piece layout or portal room RNG state. Excluded from production scoring."
+)]
 #[must_use]
+#[allow(deprecated)]
 pub fn find_highest_eye_stronghold(
     seed: i64,
     version: GameVersion,
@@ -189,9 +208,14 @@ mod tests {
         assert_eq!(shs.len(), 3);
         for sh in &shs {
             assert_eq!(sh.ring, 0);
-            // Distance should be roughly in the first ring range (1,280 to 2,816 blocks)
-            assert!(sh.distance_from_origin >= 1200.0 && sh.distance_from_origin <= 2900.0,
-                "Distance {} out of first ring range", sh.distance_from_origin);
+            assert_eq!(sh.block_x.rem_euclid(16), 4);
+            assert_eq!(sh.block_z.rem_euclid(16), 4);
+            // Distance accounting for vanilla ±112-block locateBiome shift
+            assert!(
+                sh.distance_from_origin >= 1100.0 && sh.distance_from_origin <= 3000.0,
+                "Distance {} out of first ring range",
+                sh.distance_from_origin
+            );
         }
     }
 
@@ -217,7 +241,9 @@ mod tests {
         assert_eq!(sh.ring, 0);
     }
 
+    #[cfg(feature = "experimental")]
     #[test]
+    #[allow(deprecated)]
     fn test_estimate_portal_eyes_range_and_determinism() {
         let shs = get_strongholds(1234567, GameVersion::V1_21, 5);
         for sh in &shs {
@@ -228,7 +254,9 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "experimental")]
     #[test]
+    #[allow(deprecated)]
     fn test_find_highest_eye_stronghold() {
         let highest = find_highest_eye_stronghold(999, GameVersion::V1_21, 10);
         assert!(highest.is_some());

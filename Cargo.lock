@@ -530,7 +530,7 @@ checksum = "f079e83a288787bcd14a6aea84cee5c87a67c5a3e660c30f557a3d24761b3527"
 
 [[package]]
 name = "chimera-cli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "chimera-core",
@@ -545,7 +545,7 @@ dependencies = [
 
 [[package]]
 name = "chimera-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "cc",
  "criterion",
@@ -556,12 +556,11 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
- "tracing",
 ]
 
 [[package]]
 name = "chimera-gui"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chimera-core",
  "serde",
@@ -4292,7 +4291,19 @@ dependencies = [
  "mio",
  "pin-project-lite",
  "socket2",
+ "tokio-macros",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "tokio-macros"
+version = "2.7.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "78773a2a397f451582ce068015985c33193cf6dea8b74d2a639fe457b2f07b0e"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.6",
 ]
 
 [[package]]

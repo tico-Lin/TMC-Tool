@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref } from 'vue';
 import type { ConfiguredModule, StandardProfileSchema } from '../types';
+import { isModuleSupported } from '../modules/moduleRegistry';
 
 const props = defineProps<{
     modules: ConfiguredModule[];
@@ -76,7 +77,7 @@ const handleImport = () => {
         emit('import', {
             name: parsed.name || '匯入的自訂配置',
             description: parsed.description || '',
-            modules: parsed.modules,
+            modules: parsed.modules.filter((m: ConfiguredModule) => isModuleSupported(m.type)),
             goodScore: parsed.scoreThresholds?.goodScore ?? props.goodScore,
             targetScore: parsed.scoreThresholds?.targetScore ?? props.targetScore
         });

@@ -130,48 +130,119 @@ const displayCandidates = computed(() => {
     return list;
 });
 
-const exportCsv = () => {
-    if (props.candidates.length === 0) return;
-    const header = ['Seed', 'Tier', 'Score', 'AFK_X', 'AFK_Y', 'AFK_Z', 'Nether_X', 'Nether_Z', 'Highlights'];
-    const rows = props.candidates.map(c => {
-        const afkX = c.afk_sweet_spot ? c.afk_sweet_spot[0] : '';
-        const afkY = c.afk_sweet_spot ? c.afk_sweet_spot[1] : '';
-        const afkZ = c.afk_sweet_spot ? c.afk_sweet_spot[2] : '';
-        const netherX = c.afk_sweet_spot ? Math.floor(c.afk_sweet_spot[0] / 8) : '';
-        const netherZ = c.afk_sweet_spot ? Math.floor(c.afk_sweet_spot[2] / 8) : '';
-        const summary = getHighlights(c).map(h => h.label).join('; ');
-        return [
-            `"${c.seed}"`,
-            `"${c.tier_grade || ''}"`,
-            c.score.toFixed(1),
-            afkX,
-            afkY,
-            afkZ,
-            netherX,
-            netherZ,
-            `"${summary}"`
-        ].join(',');
-    });
-    const csvContent = 'data:text/csv;charset=utf-8,\uFEFF' + [header.join(','), ...rows].join('\n');
-    const encodedUri = encodeURI(csvContent);
-    const link = document.createElement('a');
-    link.setAttribute('href', encodedUri);
-    link.setAttribute('download', `chimera_candidates_${Date.now()}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+import { invoke } from '@tauri-apps/api/core';
+
+const csvEscape = (value: string): string => {
+    if (/[,"\n\r]/.test(value)) {
+        return `"${value.replace(/"/g, '""')}"`;
+    }
+    return value;
 };
 
-const exportJson = () => {
-    if (props.candidates.length === 0) return;
-    const jsonStr = JSON.stringify(props.candidates, null, 2);
-    const blob = new Blob([jsonStr], { type: 'application/json' });
+const isNetherKind = (kind: string): boolean => {
+    const lower = kind.toLowerCase();
+    return lower.includes('nether') || lower.includes('fortress') || lower.includes('blaze') || lower.includes('bastion');
+};
+
+const buildLocalReports = (candidates: SeedInfoDto[], version: string) => {
+    return candidates.map(c => {
+        const afkCenter = c.afk_sweet_spot ? [c.afk_sweet_spot[0], c.afk_sweet_spot[1], c.afk_sweet_spot[2]] as [number, number, number] : null;
+        const netherPortal = afkCenter
+            ? [Math.floor(afkCenter[0] / 8), 120, Math.floor(afkCenter[2] / 8)] as [number, number, number]
+            : (c.nether_coords ? [c.nether_coords[0], 120, c.nether_coords[1]] as [number, number, number] : null);
+        const tpCommand = afkCenter ? `/tp @s ${afkCenter[0]} ${afkCenter[1]} ${afkCenter[2]}` : null;
+        const netherTpCommand = netherPortal ? `/execute in minecraft:the_nether run tp @s ${netherPortal[0]} ${netherPortal[1]} ${netherPortal[2]}` : null;
+        const structures = c.structures.map(s => {
+            const y = s.y ?? 64;
+            const nether = isNetherKind(s.kind);
+            return {
+                kind: s.kind,
+                x: s.x,
+                y,
+                z: s.z,
+                nether_x: nether ? s.x : Math.floor(s.x / 8),
+                nether_z: nether ? s.z : Math.floor(s.z / 8),
+                tp_command: nether ? `/execute in minecraft:the_nether run tp @s ${s.x} ${y} ${s.z}` : `/tp @s ${s.x} ${y} ${s.z}`,
+                count: s.count,
+                details: s.details,
+            };
+        });
+        const summary = structures.length > 0
+            ? structures.map(s => (s.count && s.count > 1 ? `${s.kind}(${s.count})@${s.x} ${s.z}` : `${s.kind}@${s.x} ${s.z}`)).join('; ')
+            : c.module_scores.map(m => `${m.module_type}:${m.raw_value.toFixed(1)}`).join('; ');
+        return {
+            seed: String(c.seed),
+            version,
+            tier_grade: c.tier_grade || '',
+            score: Math.round(c.score * 10) / 10,
+            afk_center: afkCenter,
+            nether_portal: netherPortal,
+            tp_command: tpCommand,
+            nether_tp_command: netherTpCommand,
+            structures,
+            summary,
+        };
+    });
+};
+
+const downloadBlob = (content: string, mimeType: string, filename: string) => {
+    const blob = new Blob([content], { type: mimeType });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = `chimera_candidates_${Date.now()}.json`;
+    link.download = filename;
+    document.body.appendChild(link);
     link.click();
+    document.body.removeChild(link);
     URL.revokeObjectURL(url);
+};
+
+const exportCsv = async () => {
+    if (props.candidates.length === 0) return;
+    const version = props.gameVersion || '1.21';
+    let csvText: string;
+    try {
+        csvText = await invoke<string>('cmd_export_seed_report', {
+            candidates: props.candidates,
+            version,
+            format: 'csv',
+        });
+    } catch {
+        const header = 'seed,version,tier_grade,score,afk_x,afk_y,afk_z,nether_x,nether_y,nether_z,tp_command,nether_tp_command,summary';
+        const rows = buildLocalReports(props.candidates, version).map(r => [
+            csvEscape(r.seed),
+            csvEscape(r.version),
+            csvEscape(r.tier_grade),
+            r.score.toFixed(1),
+            r.afk_center ? r.afk_center[0] : '',
+            r.afk_center ? r.afk_center[1] : '',
+            r.afk_center ? r.afk_center[2] : '',
+            r.nether_portal ? r.nether_portal[0] : '',
+            r.nether_portal ? r.nether_portal[1] : '',
+            r.nether_portal ? r.nether_portal[2] : '',
+            csvEscape(r.tp_command || ''),
+            csvEscape(r.nether_tp_command || ''),
+            csvEscape(r.summary),
+        ].join(','));
+        csvText = [header, ...rows].join('\n') + '\n';
+    }
+    downloadBlob('\uFEFF' + csvText, 'text/csv;charset=utf-8', `chimera_candidates_${Date.now()}.csv`);
+};
+
+const exportJson = async () => {
+    if (props.candidates.length === 0) return;
+    const version = props.gameVersion || '1.21';
+    let jsonStr: string;
+    try {
+        jsonStr = await invoke<string>('cmd_export_seed_report', {
+            candidates: props.candidates,
+            version,
+            format: 'json',
+        });
+    } catch {
+        jsonStr = JSON.stringify(buildLocalReports(props.candidates, version), null, 2);
+    }
+    downloadBlob(jsonStr, 'application/json;charset=utf-8', `chimera_candidates_${Date.now()}.json`);
 };
 </script>
 

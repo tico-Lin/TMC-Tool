@@ -3,10 +3,10 @@
 //! All structure types, their salts, spacing, separation, block offsets,
 //! and biome requirements are centralized here.
 
-use serde::{Deserialize, Serialize};
-use crate::lcg::constants::*;
 use crate::features::biome::BiomeID;
-use crate::features::geometry::{Point, minimum_enclosing_circle};
+use crate::features::geometry::{minimum_enclosing_circle, Point};
+use crate::lcg::constants::*;
+use serde::{Deserialize, Serialize};
 
 /// All supported structure types.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -106,38 +106,51 @@ impl NetherBiomeBonus {
 }
 
 /// Get structure configuration for a given version.
-pub fn get_structure_config(kind: StructureKind, version: crate::features::version::GameVersion) -> Option<StructureConfig> {
+pub fn get_structure_config(
+    kind: StructureKind,
+    version: crate::features::version::GameVersion,
+) -> Option<StructureConfig> {
     use crate::features::version::GameVersion::*;
     match kind {
         StructureKind::WitchHut => match version {
             V1_12_2 => Some(StructureConfig {
                 salt: SALT_SCATTERED_FEATURE,
-                spacing: 32, separation: 8, block_offset: 2,
+                spacing: 32,
+                separation: 8,
+                block_offset: 2,
                 valid_biomes: &[BiomeID::Swamp],
             }),
             _ => Some(StructureConfig {
                 salt: SALT_SWAMP_HUT,
-                spacing: 32, separation: 8, block_offset: 2,
+                spacing: 32,
+                separation: 8,
+                block_offset: 2,
                 valid_biomes: &[BiomeID::Swamp],
             }),
         },
         StructureKind::OceanMonument => Some(StructureConfig {
             salt: SALT_MONUMENT,
-            spacing: 32, separation: 5, block_offset: 0,
+            spacing: 32,
+            separation: 5,
+            block_offset: 0,
             valid_biomes: &[BiomeID::Ocean],
         }),
         StructureKind::PillagerOutpost => match version {
             V1_12_2 => None,
             _ => Some(StructureConfig {
                 salt: SALT_PILLAGER_OUTPOST,
-                spacing: 32, separation: 8, block_offset: 0,
+                spacing: 32,
+                separation: 8,
+                block_offset: 0,
                 valid_biomes: &[BiomeID::Plains, BiomeID::Desert],
             }),
         },
         StructureKind::TrialChambers => match version {
             V1_21 => Some(StructureConfig {
                 salt: SALT_TRIAL_CHAMBERS,
-                spacing: 34, separation: 12, block_offset: 8,
+                spacing: 34,
+                separation: 12,
+                block_offset: 8,
                 valid_biomes: &[],
             }),
             _ => None,
@@ -145,30 +158,40 @@ pub fn get_structure_config(kind: StructureKind, version: crate::features::versi
         StructureKind::NetherFortress => match version {
             V1_12_2 => Some(StructureConfig {
                 salt: SALT_FORTRESS,
-                spacing: 16, separation: 8, block_offset: 0,
+                spacing: 16,
+                separation: 8,
+                block_offset: 0,
                 valid_biomes: &[],
             }),
             _ => Some(StructureConfig {
                 salt: SALT_FORTRESS,
-                spacing: 27, separation: 4, block_offset: 0,
+                spacing: 27,
+                separation: 4,
+                block_offset: 0,
                 valid_biomes: &[],
             }),
         },
         StructureKind::Village => Some(StructureConfig {
             salt: SALT_VILLAGE,
-            spacing: 34, separation: 8, block_offset: 0,
+            spacing: 34,
+            separation: 8,
+            block_offset: 0,
             valid_biomes: &[BiomeID::Plains, BiomeID::Desert],
         }),
         StructureKind::Mansion => Some(StructureConfig {
             salt: SALT_MANSION,
-            spacing: 80, separation: 20, block_offset: 0,
+            spacing: 80,
+            separation: 20,
+            block_offset: 0,
             valid_biomes: &[],
         }),
         StructureKind::AncientCity => match version {
             V1_12_2 | V1_16_5 => None,
             _ => Some(StructureConfig {
                 salt: SALT_ANCIENT_CITY,
-                spacing: 24, separation: 8, block_offset: 0,
+                spacing: 24,
+                separation: 8,
+                block_offset: 0,
                 valid_biomes: &[],
             }),
         },
@@ -188,12 +211,14 @@ pub fn find_structure_cluster(
 ) -> ClusterResult {
     let config = match get_structure_config(kind, version) {
         Some(c) => c,
-        None => return ClusterResult {
-            count: 0,
-            positions: Vec::new(),
-            mec_radius: 0.0,
-            center: (0, 0),
-        },
+        None => {
+            return ClusterResult {
+                count: 0,
+                positions: Vec::new(),
+                mec_radius: 0.0,
+                center: (0, 0),
+            }
+        }
     };
 
     let chunk_range = config.chunk_range();
@@ -211,20 +236,22 @@ pub fn find_structure_cluster(
     let r_i64 = radius_regions as i64;
     for jx in -r_i64..=r_i64 {
         for jz in -r_i64..=r_i64 {
-            let regions = [
-                (-1 + jx, -1 + jz),
-                (jx, -1 + jz),
-                (-1 + jx, jz),
-                (jx, jz),
-            ];
+            let regions = [(-1 + jx, -1 + jz), (jx, -1 + jz), (-1 + jx, jz), (jx, jz)];
 
             let mut pts: Vec<(i64, i64)> = Vec::with_capacity(4);
             for &(rx, rz) in &regions {
                 let struct_seed = seed48
                     .wrapping_add((rx as u64).wrapping_mul(crate::lcg::constants::REGION_MIX_X))
                     .wrapping_add((rz as u64).wrapping_mul(crate::lcg::constants::REGION_MIX_Z))
-                    .wrapping_add(salt) & crate::lcg::constants::MASK;
-                let (ox, oz) = crate::lcg::structure::get_chunk_offsets(struct_seed as i64, 0, 0, 0, chunk_range);
+                    .wrapping_add(salt)
+                    & crate::lcg::constants::MASK;
+                let (ox, oz) = crate::lcg::structure::get_chunk_offsets(
+                    struct_seed as i64,
+                    0,
+                    0,
+                    0,
+                    chunk_range,
+                );
                 let px = (rx * rs + ox as i64) * 16 + off;
                 let pz = (rz * rs + oz as i64) * 16 + off;
                 pts.push((px, pz));
@@ -251,11 +278,15 @@ pub fn find_structure_cluster(
             // Check 3-connected
             if best_count < 3 {
                 for i in 0..4 {
-                    let sub: Vec<Point> = (0..4).filter(|&idx| idx != i).map(|idx| p_arr[idx]).collect();
+                    let sub: Vec<Point> = (0..4)
+                        .filter(|&idx| idx != i)
+                        .map(|idx| p_arr[idx])
+                        .collect();
                     if let Some(c) = minimum_enclosing_circle(&[sub[0], sub[1], sub[2]]) {
                         if c.radius <= max_radius {
                             best_count = 3;
-                            best_positions = (0..4).filter(|&idx| idx != i).map(|idx| pts[idx]).collect();
+                            best_positions =
+                                (0..4).filter(|&idx| idx != i).map(|idx| pts[idx]).collect();
                             best_mec = c.radius;
                             best_center = (c.center.x.round() as i64, c.center.z.round() as i64);
                         }
@@ -284,7 +315,8 @@ pub fn find_structure_cluster(
 
     if best_count == 0 {
         let struct_seed = seed48.wrapping_add(salt) & crate::lcg::constants::MASK;
-        let (ox, oz) = crate::lcg::structure::get_chunk_offsets(struct_seed as i64, 0, 0, 0, chunk_range);
+        let (ox, oz) =
+            crate::lcg::structure::get_chunk_offsets(struct_seed as i64, 0, 0, 0, chunk_range);
         let px = (ox as i64) * 16 + off;
         let pz = (oz as i64) * 16 + off;
         return ClusterResult {
@@ -321,7 +353,8 @@ mod tests {
 
     #[test]
     fn test_find_structure_cluster_runs() {
-        let cluster = find_structure_cluster(12345, StructureKind::WitchHut, GameVersion::V1_21, 1, 128.0);
+        let cluster =
+            find_structure_cluster(12345, StructureKind::WitchHut, GameVersion::V1_21, 1, 128.0);
         // Should execute deterministically without panicking
         assert!(cluster.count <= 4);
         if cluster.count > 0 {
@@ -329,7 +362,13 @@ mod tests {
             assert_eq!(cluster.positions.len(), cluster.count as usize);
         }
 
-        let c875 = find_structure_cluster(875063645, StructureKind::WitchHut, GameVersion::V1_21, 3, 128.0);
+        let c875 = find_structure_cluster(
+            875063645,
+            StructureKind::WitchHut,
+            GameVersion::V1_21,
+            3,
+            128.0,
+        );
         assert_eq!(c875.count, 4);
         assert_eq!(c875.center, (-90, 1462));
     }
@@ -341,17 +380,35 @@ mod tests {
         let seed48: u64 = seed64 as u64 & 0xFFFF_FFFF_FFFF;
 
         // Rust LCG geometric positions (48-bit seed)
-        let cluster = find_structure_cluster(seed48, StructureKind::WitchHut, GameVersion::V1_21, 3, 128.0);
-        assert_eq!(cluster.count, 4, "Rust LCG must find 4 geometric hut positions");
+        let cluster = find_structure_cluster(
+            seed48,
+            StructureKind::WitchHut,
+            GameVersion::V1_21,
+            3,
+            128.0,
+        );
+        assert_eq!(
+            cluster.count, 4,
+            "Rust LCG must find 4 geometric hut positions"
+        );
         eprintln!("Rust LCG positions: {:?}", cluster.positions);
 
         // Cubiomes positions (64-bit seed, biome-validated)
         let cubiomes = crate::features::seed_map::find_structures_in_bounds(
-            seed64, "1.21", "overworld",
-            -500, 500, 1000, 2000,
+            seed64,
+            "1.21",
+            "overworld",
+            -500,
+            500,
+            1000,
+            2000,
             &["witch_hut".to_string()],
-        ).expect("cubiomes find_structures_in_bounds failed");
-        eprintln!("Cubiomes witch huts: {:?}", cubiomes.iter().map(|s| (s.x, s.z)).collect::<Vec<_>>());
+        )
+        .expect("cubiomes find_structures_in_bounds failed");
+        eprintln!(
+            "Cubiomes witch huts: {:?}",
+            cubiomes.iter().map(|s| (s.x, s.z)).collect::<Vec<_>>()
+        );
 
         assert_eq!(cubiomes.len(), 4,
             "Cubiomes must find exactly 4 witch huts for verified seed 95701492956686685. Found: {:?}",
@@ -359,11 +416,16 @@ mod tests {
 
         // Each Rust LCG position must have a matching cubiomes position within 16 blocks
         for (rx, rz) in &cluster.positions {
-            let matched = cubiomes.iter().any(|s| {
-                (s.x as i64 - rx).abs() <= 16 && (s.z as i64 - rz).abs() <= 16
-            });
-            assert!(matched, "Rust LCG position ({}, {}) has no cubiomes match! cubiomes={:?}",
-                rx, rz, cubiomes.iter().map(|s| (s.x, s.z)).collect::<Vec<_>>());
+            let matched = cubiomes
+                .iter()
+                .any(|s| (s.x as i64 - rx).abs() <= 16 && (s.z as i64 - rz).abs() <= 16);
+            assert!(
+                matched,
+                "Rust LCG position ({}, {}) has no cubiomes match! cubiomes={:?}",
+                rx,
+                rz,
+                cubiomes.iter().map(|s| (s.x, s.z)).collect::<Vec<_>>()
+            );
         }
     }
 
@@ -372,15 +434,25 @@ mod tests {
     fn test_seed48_as_64bit_has_no_witch_huts() {
         let seed48_as_64: i64 = 875063645;
         let cubiomes = crate::features::seed_map::find_structures_in_bounds(
-            seed48_as_64, "1.21", "overworld",
-            -500, 500, 1000, 2000,
+            seed48_as_64,
+            "1.21",
+            "overworld",
+            -500,
+            500,
+            1000,
+            2000,
             &["witch_hut".to_string()],
-        ).expect("cubiomes failed");
-        eprintln!("Cubiomes witch huts for seed48-as-64 {}: {:?}",
-            seed48_as_64, cubiomes.iter().map(|s| (s.x, s.z)).collect::<Vec<_>>());
-        assert!(cubiomes.is_empty(),
+        )
+        .expect("cubiomes failed");
+        eprintln!(
+            "Cubiomes witch huts for seed48-as-64 {}: {:?}",
+            seed48_as_64,
+            cubiomes.iter().map(|s| (s.x, s.z)).collect::<Vec<_>>()
+        );
+        assert!(
+            cubiomes.is_empty(),
             "Seed 875063645 with upper=0 must have NO witch huts (Plains biome). Found: {:?}",
-            cubiomes.iter().map(|s| (s.x, s.z)).collect::<Vec<_>>());
+            cubiomes.iter().map(|s| (s.x, s.z)).collect::<Vec<_>>()
+        );
     }
 }
-

@@ -3,3 +3,7 @@
 **/node_modules/
 **/dist/
 *.class
+*.obj
+*.o
+*.jsonl
+audit-ui*.png

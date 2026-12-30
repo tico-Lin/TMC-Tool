@@ -8,7 +8,7 @@ import TelemetryHUD from './components/TelemetryHUD.vue';
 import ModuleManager from './components/ModuleManager.vue';
 import { useSearch } from './composables/useSearch';
 import type { SeedInfoDto, ConfiguredModule } from './types';
-import { PRESET_DEFINITIONS, normalizeModuleType, MODULE_REGISTRY } from './modules/moduleRegistry';
+import { PRESET_DEFINITIONS, normalizeModuleType, MODULE_REGISTRY, isModuleSupported } from './modules/moduleRegistry';
 
 const { t, locale } = useI18n();
 const { isMining, hasCuda, candidates, logs, telemetry, startSearch, stopSearch } = useSearch();
@@ -58,7 +58,7 @@ onMounted(() => {
         if (saved) {
             const parsed = JSON.parse(saved);
             if (parsed.modules && Array.isArray(parsed.modules)) {
-                configuredModules.value = parsed.modules;
+                configuredModules.value = parsed.modules.filter((m: ConfiguredModule) => isModuleSupported(m.type));
             }
             if (parsed.goodScore) goodScore.value = parsed.goodScore;
             if (parsed.targetScore) targetScore.value = parsed.targetScore;

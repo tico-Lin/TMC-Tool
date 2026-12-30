@@ -87,7 +87,9 @@ export const MODULE_REGISTRY: Record<ModuleType, ModuleMetadata> = {
             { key: 'activation_range', label: '激活半徑 (Activation Range)', description: '生怪磚觸發半徑 (預設為 16 格)', type: 'number', min: 8, max: 24, step: 1, unit: 'm', defaultValue: 16.0 },
             { key: 'min_count', label: '最少生怪磚數量', description: '要求至少幾重生怪磚重疊', type: 'number', min: 2, max: 5, step: 1, defaultValue: 2 }
         ],
-        perfCost: 'high'
+        perfCost: 'high',
+        experimental: true,
+        unsupportedReason: '1.18–1.21 地牢採用 Xoroshiro128++ 與洞穴檢查，無法保證遊戲內可重現，已從預設評分移除。'
     },
     FortressCrossroads: {
         type: 'FortressCrossroads',
@@ -199,9 +201,21 @@ export const MODULE_REGISTRY: Record<ModuleType, ModuleMetadata> = {
         paramFields: [
             { key: 'weight', label: '權重 (Weight)', description: '滿眼傳送門的滿額加分', type: 'number', min: 10, max: 1000, step: 10, defaultValue: 200.0 }
         ],
-        perfCost: 'low'
+        perfCost: 'low',
+        experimental: true,
+        unsupportedReason: '1.18–1.21 要塞傳送門眼數未模擬完整拼圖佈局，無法保證遊戲內可重現，已從預設評分移除。'
     }
 };
+
+export function isModuleSupported(type: ModuleType): boolean {
+    return Boolean(MODULE_REGISTRY[type] && !MODULE_REGISTRY[type].experimental);
+}
+
+export const SUPPORTED_MODULE_TYPES: ModuleType[] = (Object.keys(MODULE_REGISTRY) as ModuleType[])
+    .filter(isModuleSupported);
+
+export const SUPPORTED_MODULES: ModuleMetadata[] = SUPPORTED_MODULE_TYPES
+    .map(type => MODULE_REGISTRY[type]);
 
 export interface PresetDefinition {
     id: string;
@@ -299,17 +313,27 @@ export const PRESET_DEFINITIONS: PresetDefinition[] = [
     {
         id: 'speedrun',
         name: '速通專用配置 (SSG / Speedrun)',
-        description: '近距離要塞 + 滿眼傳送門 + 地獄烈焰使者雙生怪磚',
+        description: '地獄高十字路口堡壘 + 近距離雙烈焰生怪磚 + 出生點距離懲罰',
         goodScore: 180,
         targetScore: 350,
         modules: [
             {
-                id: 'mod_portal',
-                type: 'TwelveEyePortal',
+                id: 'mod_fortress_sr',
+                type: 'FortressCrossroads',
                 enabled: true,
-                alias: '高眼數/滿眼終界傳送門',
+                alias: '高十字路口地獄堡壘',
                 params: {
-                    weight: 200.0
+                    weight: 30.0,
+                    base_exponent: 1.5,
+                    min_crossroads: 3,
+                    biome_bonus: {
+                        soul_sand_valley: 1.5,
+                        warped_forest: 3.0,
+                        nether_wastes: 1.0,
+                        crimson_forest: 1.0,
+                        basalt_deltas: 0.5
+                    },
+                    required_biome: null
                 }
             },
             {
@@ -404,37 +428,6 @@ export const PRESET_DEFINITIONS: PresetDefinition[] = [
         ]
     },
     {
-        id: 'spawner',
-        name: '地牢多刷怪籠特化 (Multi-Spawner Specialist)',
-        description: '雙連/三連/四連地牢刷怪籠群聚，前期極速骨粉與經驗農場',
-        goodScore: 100,
-        targetScore: 250,
-        modules: [
-            {
-                id: 'mod_multi_spawner_spec',
-                type: 'MultiSpawner',
-                enabled: true,
-                alias: '多重生怪磚重疊',
-                params: {
-                    weight: 35.0,
-                    base_exponent: 2.5,
-                    activation_range: 16.0,
-                    mob_filter: [],
-                    min_count: 2
-                }
-            },
-            {
-                id: 'mod_dist_spawner',
-                type: 'DistancePenalty',
-                enabled: true,
-                alias: '出生點附近生怪磚',
-                params: {
-                    weight: 0.5
-                }
-            }
-        ]
-    },
-    {
         id: 'custom',
         name: '自訂模組化搜尋 (Custom Search)',
         description: '自由組裝模組與參數，打造完全客製化的尋種配置',
@@ -476,7 +469,7 @@ export function createConfiguredModule<T extends ModuleType>(type: T): Configure
 }
 
 export function convertToSearchGoalProfile(modules: ConfiguredModule[]): SearchGoalProfile {
-    const active = modules.filter(m => m.enabled);
+    const active = modules.filter(m => m.enabled && isModuleSupported(m.type));
     return {
         modules: active.map(m => ({
             type: m.type,

@@ -36,20 +36,35 @@ mod tests {
     use crate::lcg::constants::MASK;
 
     fn step_n(mut state: u64, n: u64) -> u64 {
-        for _ in 0..n { state = state.wrapping_mul(A).wrapping_add(C) & MASK; }
+        for _ in 0..n {
+            state = state.wrapping_mul(A).wrapping_add(C) & MASK;
+        }
         state
     }
 
-    #[test] fn advance_zero_is_identity() { let s = 0xCAFE_BABE_1234u64; assert_eq!(lcg_advance_k(s, 0), s); }
-    #[test] fn advance_one_matches_single_step() { let s = 12345u64; assert_eq!(lcg_advance_k(s, 1), s.wrapping_mul(A).wrapping_add(C) & MASK); }
-    #[test] fn advance_k_matches_sequential_for_many_values() {
+    #[test]
+    fn advance_zero_is_identity() {
+        let s = 0xCAFE_BABE_1234u64;
+        assert_eq!(lcg_advance_k(s, 0), s);
+    }
+    #[test]
+    fn advance_one_matches_single_step() {
+        let s = 12345u64;
+        assert_eq!(
+            lcg_advance_k(s, 1),
+            s.wrapping_mul(A).wrapping_add(C) & MASK
+        );
+    }
+    #[test]
+    fn advance_k_matches_sequential_for_many_values() {
         for &s in &[0u64, 1, 11, 999, 0xFFFF_FFFF_FFFFu64] {
             for &k in &[1u64, 2, 7, 50, 100, 1_000, 1_000_000] {
                 assert_eq!(lcg_advance_k(s, k), step_n(s, k), "seed={s:#x}, k={k}");
             }
         }
     }
-    #[test] fn inverse_roundtrip_property() {
+    #[test]
+    fn inverse_roundtrip_property() {
         for &s in &[0u64, 42, 1 << 40, MASK] {
             for &k in &[1u64, 100, 65536, 1_000_000] {
                 let fwd = lcg_advance_k(s, k);
@@ -57,7 +72,20 @@ mod tests {
             }
         }
     }
-    #[test] fn advance_large_k_stays_masked() { assert!(lcg_advance_k(MASK, u64::MAX) <= MASK); }
-    #[test] fn affine_pow_identity_k0() { let (a, c) = affine_pow(A, C, 0); assert_eq!(a, 1); assert_eq!(c, 0); }
-    #[test] fn affine_pow_k1_is_original() { let (a, c) = affine_pow(A, C, 1); assert_eq!(a, A & MASK); assert_eq!(c, C & MASK); }
+    #[test]
+    fn advance_large_k_stays_masked() {
+        assert!(lcg_advance_k(MASK, u64::MAX) <= MASK);
+    }
+    #[test]
+    fn affine_pow_identity_k0() {
+        let (a, c) = affine_pow(A, C, 0);
+        assert_eq!(a, 1);
+        assert_eq!(c, 0);
+    }
+    #[test]
+    fn affine_pow_k1_is_original() {
+        let (a, c) = affine_pow(A, C, 1);
+        assert_eq!(a, A & MASK);
+        assert_eq!(c, C & MASK);
+    }
 }

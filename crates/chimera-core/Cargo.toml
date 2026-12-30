@@ -1,6 +1,6 @@
 [package]
 name    = "chimera-core"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 authors = ["Project Chimera Contributors"]
 description = "High-performance Minecraft Java Edition seed-finding engine"
@@ -14,23 +14,23 @@ crate-type = ["lib"]
 default = ["cubiomes-native"]
 simd-avx2 = []
 cubiomes-native = []
+experimental = []
 cuda = ["cudarc"]
 
 [build-dependencies]
 cc = "1.0"
 
 [dependencies]
-serde     = { workspace = true }
-thiserror = { workspace = true }
-tracing   = { workspace = true }
-rayon     = { workspace = true }
-crossbeam = { workspace = true }
-cudarc    = { version = "0.10.0", optional = true }
+serde      = { workspace = true }
+serde_json = { workspace = true }
+thiserror  = { workspace = true }
+rayon      = { workspace = true }
+crossbeam  = { workspace = true }
+cudarc     = { version = "0.10.0", optional = true }
 
 [dev-dependencies]
 criterion  = { workspace = true }
 proptest   = { workspace = true }
-serde_json = { workspace = true }
 
 [[bench]]
 name    = "lcg_throughput"

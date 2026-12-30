@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n';
 import type { CoordinateBounds, ConfiguredModule, ModuleType } from '../types';
 import {
     MODULE_REGISTRY,
+    SUPPORTED_MODULE_TYPES,
     convertToSearchGoalProfile,
     createConfiguredModule,
     PRESET_DEFINITIONS
@@ -64,7 +65,7 @@ watch(() => props.targetScore, (v) => localTargetScore.value = v);
 watch(localGoodScore, (v) => emit('update:goodScore', v));
 watch(localTargetScore, (v) => emit('update:targetScore', v));
 
-const availableModules = Object.keys(MODULE_REGISTRY) as ModuleType[];
+const availableModules = SUPPORTED_MODULE_TYPES;
 
 const handlePresetChange = (presetId: string) => {
     emit('update:preset', presetId);

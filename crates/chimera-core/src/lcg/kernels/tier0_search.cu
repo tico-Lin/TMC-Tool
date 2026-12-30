@@ -12,6 +12,11 @@ extern "C" {
 
 __device__ __forceinline__ unsigned int next_int_bounded(unsigned long long* state, unsigned int bound) {
     unsigned long long s = *state;
+    if ((bound & (bound - 1)) == 0) {
+        s = (s * A + C) & MASK;
+        *state = s;
+        return (unsigned int)(((unsigned long long)bound * (s >> 17)) >> 31);
+    }
     while (true) {
         s = (s * A + C) & MASK;
         int bits = (int)(s >> 17);
@@ -41,9 +46,9 @@ struct Tier0Args {
     int bounds_max_x;
     int bounds_min_z;
     int bounds_max_z;
-    bool check_bounds;
-    char _pad[3];
+    int regions[4][2];
     unsigned int max_candidates;
+    unsigned int check_bounds;
 };
 
 __global__ void tier0_search(
@@ -51,19 +56,19 @@ __global__ void tier0_search(
     unsigned long long* results,
     unsigned int* result_count
 ) {
-    unsigned int idx = blockIdx.x * blockDim.x + threadIdx.x;
+    unsigned long long idx =
+        (unsigned long long)blockIdx.x * (unsigned long long)blockDim.x +
+        (unsigned long long)threadIdx.x;
     if (idx >= args.count) return;
-    
+
     unsigned long long seed48 = (args.start_seed + idx) & MASK;
-    
-    // Regions: (-1, -1), (0, -1), (-1, 0), (0, 0)
-    int regions[4][2] = { {-1, -1}, {0, -1}, {-1, 0}, {0, 0} };
+
     int positions_x[4];
     int positions_z[4];
 
     for (int i = 0; i < 4; i++) {
-        long long rx = regions[i][0];
-        long long rz = regions[i][1];
+        long long rx = (long long)args.regions[i][0];
+        long long rz = (long long)args.regions[i][1];
 
         unsigned long long mix_x = ((unsigned long long)rx) * REGION_MIX_X;
         unsigned long long mix_z = ((unsigned long long)rz) * REGION_MIX_Z;
@@ -75,7 +80,7 @@ __global__ void tier0_search(
         int px = (int)(rx * args.spacing + ox) * 16 + args.block_offset;
         int pz = (int)(rz * args.spacing + oz) * 16 + args.block_offset;
 
-        if (args.check_bounds) {
+        if (args.check_bounds != 0) {
             if (px < args.bounds_min_x || px > args.bounds_max_x || pz < args.bounds_min_z || pz > args.bounds_max_z) {
                 return;
             }

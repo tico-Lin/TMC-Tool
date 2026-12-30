@@ -1,18 +1,27 @@
 use crate::features::geometry::{minimum_enclosing_circle, Point, AFK_RADIUS};
-use crate::lcg::constants::{MASK, REGION_MIX_X, REGION_MIX_Z, A, C};
-use crate::features::structures::{StructureKind, get_structure_config};
+use crate::features::structures::{get_structure_config, StructureKind};
+use crate::lcg::constants::{A, C, MASK, REGION_MIX_X, REGION_MIX_Z};
 
 pub type StructureType = StructureKind;
 
 #[inline(always)]
 #[must_use]
-pub fn structure_pos_from_seed48(struct_seed48: u64, region_x: i64, region_z: i64, structure: StructureKind, version: crate::features::version::GameVersion) -> Option<(i64, i64)> {
+pub fn structure_pos_from_seed48(
+    struct_seed48: u64,
+    region_x: i64,
+    region_z: i64,
+    structure: StructureKind,
+    version: crate::features::version::GameVersion,
+) -> Option<(i64, i64)> {
     let cfg = get_structure_config(structure, version)?;
     let chunk_range = cfg.chunk_range();
     let (ox, oz) = chunk_offsets_from_seed48(struct_seed48, chunk_range);
     let rs = cfg.spacing as i64;
     let off = cfg.block_offset;
-    Some(((region_x * rs + ox as i64) * 16 + off, (region_z * rs + oz as i64) * 16 + off))
+    Some((
+        (region_x * rs + ox as i64) * 16 + off,
+        (region_z * rs + oz as i64) * 16 + off,
+    ))
 }
 
 #[inline(always)]
@@ -26,11 +35,18 @@ fn chunk_offsets_from_seed48(seed48: u64, chunk_range: u32) -> (u32, u32) {
 #[inline(always)]
 fn next_int_bounded_step(state: u64, bound: u32) -> (u64, u32) {
     let mut s = state;
+    if bound.is_power_of_two() {
+        s = s.wrapping_mul(A).wrapping_add(C) & MASK;
+        let bits = s >> (48 - 31);
+        return (s, ((bound as u64 * bits) >> 31) as u32);
+    }
     loop {
         s = s.wrapping_mul(A).wrapping_add(C) & MASK;
         let bits = (s >> (48 - 31)) as i32;
         let val = bits % (bound as i32);
-        if bits.wrapping_sub(val).wrapping_add(bound as i32 - 1) >= 0 { return (s, val as u32); }
+        if bits.wrapping_sub(val).wrapping_add(bound as i32 - 1) >= 0 {
+            return (s, val as u32);
+        }
     }
 }
 
@@ -92,56 +108,63 @@ pub fn tier0_check_seed(seed48: u64, config: &QuadSearchConfig) -> Option<Tier0C
 
 #[inline(always)]
 #[must_use]
-pub fn tier0_check_junction(seed48: u64, jx: i64, jz: i64, config: &QuadSearchConfig) -> Option<Tier0Candidate> {
-    let regions = [
-        (-1 + jx, -1 + jz),
-        (jx, -1 + jz),
-        (-1 + jx, jz),
-        (jx, jz),
-    ];
+pub fn tier0_check_junction(
+    seed48: u64,
+    jx: i64,
+    jz: i64,
+    config: &QuadSearchConfig,
+) -> Option<Tier0Candidate> {
+    let regions = [(-1 + jx, -1 + jz), (jx, -1 + jz), (-1 + jx, jz), (jx, jz)];
     tier0_check_regions(seed48, &regions, config)
 }
 
 #[inline(always)]
 #[must_use]
-pub fn tier0_check_regions(seed48: u64, regions: &[(i64, i64); 4], config: &QuadSearchConfig) -> Option<Tier0Candidate> {
+pub fn tier0_check_regions(
+    seed48: u64,
+    regions: &[(i64, i64); 4],
+    config: &QuadSearchConfig,
+) -> Option<Tier0Candidate> {
     let cfg = get_structure_config(config.structure, config.version)?;
     let salt = cfg.salt;
     let chunk_range = cfg.chunk_range();
     let rs = cfg.spacing as i64;
     let off = cfg.block_offset;
-    
+
     let mut positions = [(0i64, 0i64); 4];
     let max_dist = config.max_afk_radius * 2.0;
     let max_dist_sq = (max_dist * max_dist) as i64;
-    
+
     // Unroll and early exit
     for i in 0..4 {
         let (rx, rz) = regions[i];
         let struct_seed = seed48
             .wrapping_add((rx as u64).wrapping_mul(REGION_MIX_X))
             .wrapping_add((rz as u64).wrapping_mul(REGION_MIX_Z))
-            .wrapping_add(salt) & MASK;
+            .wrapping_add(salt)
+            & MASK;
         let (ox, oz) = chunk_offsets_from_seed48(struct_seed, chunk_range);
         let px = (rx * rs + ox as i64) * 16 + off;
         let pz = (rz * rs + oz as i64) * 16 + off;
-        
+
         if let Some(bounds) = config.bounds {
             if !bounds.contains(px, pz) {
                 return None;
             }
         }
-        
+
         // Fast early pruning: check against the first point (i=0)
         if i > 0 {
             let dx = px - positions[0].0;
             let dz = pz - positions[0].1;
-            if dx * dx + dz * dz > max_dist_sq { return None; }
+            if dx * dx + dz * dz > max_dist_sq {
+                return None;
+            }
         }
-        
+
         positions[i] = (px, pz);
     }
-    
+
     let pts: [Point; 4] = [
         Point::new(positions[0].0 as f64, positions[0].1 as f64),
         Point::new(positions[1].0 as f64, positions[1].1 as f64),
@@ -154,7 +177,10 @@ pub fn tier0_check_regions(seed48: u64, regions: &[(i64, i64); 4], config: &Quad
             seed48,
             positions,
             mec_radius: circle.radius,
-            center: (circle.center.x.round() as i64, circle.center.z.round() as i64),
+            center: (
+                circle.center.x.round() as i64,
+                circle.center.z.round() as i64,
+            ),
         })
     } else {
         None
@@ -162,10 +188,16 @@ pub fn tier0_check_regions(seed48: u64, regions: &[(i64, i64); 4], config: &Quad
 }
 
 #[must_use]
-pub fn scan_range_tier0(start_seed: u64, end_seed: u64, config: &QuadSearchConfig) -> Vec<Tier0Candidate> {
+pub fn scan_range_tier0(
+    start_seed: u64,
+    end_seed: u64,
+    config: &QuadSearchConfig,
+) -> Vec<Tier0Candidate> {
     let mut candidates = Vec::new();
     for seed in start_seed..end_seed {
-        if let Some(c) = tier0_check_seed(seed & MASK, config) { candidates.push(c); }
+        if let Some(c) = tier0_check_seed(seed & MASK, config) {
+            candidates.push(c);
+        }
     }
     candidates
 }
@@ -173,8 +205,8 @@ pub fn scan_range_tier0(start_seed: u64, end_seed: u64, config: &QuadSearchConfi
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::lcg::structure::get_chunk_offsets;
     use crate::lcg::constants::SALT_SWAMP_HUT;
+    use crate::lcg::structure::get_chunk_offsets;
 
     #[test]
     fn chunk_offsets_from_seed48_matches_get_chunk_offsets() {

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, computed } from 'vue';
 import type { ModuleType } from '../types';
-import { MODULE_REGISTRY, createConfiguredModule } from '../modules/moduleRegistry';
+import { SUPPORTED_MODULES, createConfiguredModule } from '../modules/moduleRegistry';
 
 const emit = defineEmits<{
     (e: 'close'): void;
@@ -15,12 +15,10 @@ const categories: { id: string; label: string }[] = [
     { id: 'all', label: '全部模組 (All)' },
     { id: 'overworld', label: '主世界結構 (Overworld)' },
     { id: 'nether', label: '地獄維度 (Nether)' },
-    { id: 'spawner', label: '生怪磚與農場 (Spawners)' },
-    { id: 'optimization', label: '距離與優化 (Optimization)' },
-    { id: 'special', label: '特化/奇蹟目標 (Special)' }
+    { id: 'optimization', label: '距離與優化 (Optimization)' }
 ];
 
-const allModules = Object.values(MODULE_REGISTRY);
+const allModules = SUPPORTED_MODULES;
 
 const filteredModules = computed(() => {
     return allModules.filter(m => {

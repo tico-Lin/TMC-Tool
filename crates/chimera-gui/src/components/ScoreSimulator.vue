@@ -41,12 +41,8 @@ for (const m of props.modules) {
         simCounts.value[m.id] = typeof p?.min_crossroads === 'number' ? p.min_crossroads : 4;
     } else if (m.type === 'BlazeSpawner') {
         simCounts.value[m.id] = minCount ?? 2;
-    } else if (m.type === 'MultiSpawner') {
-        simCounts.value[m.id] = minCount ?? 2;
     } else if (m.type === 'SlimeProductivity') {
         simCounts.value[m.id] = 16;
-    } else if (m.type === 'TwelveEyePortal') {
-        simCounts.value[m.id] = 12;
     } else {
         simCounts.value[m.id] = 1;
     }
@@ -104,9 +100,6 @@ const simResults = computed(() => {
             const exp = Math.pow(p.base_exponent ?? 1.1, Math.max(0, count - 1));
             score = (p.weight ?? 15) * exp;
             details = `窗口峰值 ${count} 史萊姆區塊 (${score.toFixed(1)}分)`;
-        } else if (m.type === 'TwelveEyePortal') {
-            score = (count / 12.0) * (p.weight ?? 200);
-            details = `${count}/12 天然傳送門眼 (${score.toFixed(1)}分)`;
         } else if (m.type === 'DistancePenalty') {
             const dist = 500;
             score = -(dist * (p.weight ?? 0.5));

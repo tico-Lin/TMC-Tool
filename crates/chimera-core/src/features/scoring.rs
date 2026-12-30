@@ -7,15 +7,33 @@
 
 use serde::{Deserialize, Serialize};
 
-fn default_base_exponent() -> f64 { 2.0 }
-fn default_afk_radius() -> f64 { 128.0 }
-fn default_min_count() -> u32 { 1 }
-fn default_y_weight() -> f64 { 1.0 }
-fn default_activation_range() -> f64 { 16.0 }
-fn default_min_crossroads() -> u32 { 3 }
-fn default_scan_radius() -> u32 { 128 }
-fn default_window_size() -> u32 { 16 }
-fn default_minimize() -> bool { true }
+fn default_base_exponent() -> f64 {
+    2.0
+}
+fn default_afk_radius() -> f64 {
+    128.0
+}
+fn default_min_count() -> u32 {
+    1
+}
+fn default_y_weight() -> f64 {
+    1.0
+}
+fn default_activation_range() -> f64 {
+    16.0
+}
+fn default_min_crossroads() -> u32 {
+    3
+}
+fn default_scan_radius() -> u32 {
+    128
+}
+fn default_window_size() -> u32 {
+    16
+}
+fn default_minimize() -> bool {
+    true
+}
 
 /// Individual scoring module — one per feature.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -26,7 +44,7 @@ pub enum ScoringModule {
     PillagerOutpost {
         weight: f64,
         #[serde(default = "default_base_exponent")]
-        base_exponent: f64,  // e.g. 3.0 → 1x, 3x, 9x, 27x
+        base_exponent: f64, // e.g. 3.0 → 1x, 3x, 9x, 27x
         #[serde(default = "default_afk_radius")]
         max_afk_radius: f64,
         #[serde(default = "default_min_count")]
@@ -54,8 +72,10 @@ pub enum ScoringModule {
         y_weight: f64,
     },
 
-    /// Multi-spawner overlap: find dungeons where multiple spawners
-    /// are within player activation range.
+    /// Multi-spawner overlap (**deprecated / disabled in production scoring**).
+    ///
+    /// Legacy dungeon LCG placement does not match MC 1.18–1.21 (`Xoroshiro128++` + cave checks).
+    /// Kept solely for JSON schema backward compatibility.
     MultiSpawner {
         weight: f64,
         #[serde(default = "default_base_exponent")]
@@ -110,14 +130,13 @@ pub enum ScoringModule {
     },
 
     /// Distance from world spawn penalty.
-    DistancePenalty {
-        weight: f64,
-    },
+    DistancePenalty { weight: f64 },
 
-    /// 12-eye stronghold portal bonus.
-    TwelveEyePortal {
-        weight: f64,
-    },
+    /// 12-eye stronghold portal bonus (**deprecated / disabled in production scoring**).
+    ///
+    /// Portal eye pre-activation does not simulate stronghold jigsaw/piece layout in MC 1.18–1.21.
+    /// Kept solely for JSON schema backward compatibility.
+    TwelveEyePortal { weight: f64 },
 }
 
 impl ScoringModule {
@@ -177,7 +196,6 @@ impl SearchGoalProfile {
         Self {
             modules: vec![
                 ScoringModule::DistancePenalty { weight: 2.0 },
-                ScoringModule::TwelveEyePortal { weight: 200.0 }, // max ~200
                 ScoringModule::FortressCrossroads {
                     weight: 30.0,
                     base_exponent: 1.5,
@@ -198,7 +216,7 @@ impl SearchGoalProfile {
         Self {
             modules: vec![
                 ScoringModule::WitchHut {
-                    weight: 15.0, 
+                    weight: 15.0,
                     base_exponent: 2.0,
                     max_afk_radius: 128.0,
                     min_count: 1,
@@ -206,13 +224,13 @@ impl SearchGoalProfile {
                     y_weight: 1.5,
                 }, // 4 -> 15 * 2^3 = 120
                 ScoringModule::SlimeProductivity {
-                    weight: 15.0, 
+                    weight: 15.0,
                     base_exponent: 1.1,
                     scan_radius: 128,
                     window_size: 16,
                 }, // ~20 chunks -> 15 * 1.1^19 = 91
                 ScoringModule::PillagerOutpost {
-                    weight: 20.0, 
+                    weight: 20.0,
                     base_exponent: 2.0,
                     max_afk_radius: 128.0,
                     min_count: 1,
@@ -220,7 +238,7 @@ impl SearchGoalProfile {
                     y_weight: 1.0,
                 }, // 4 -> 20 * 2^3 = 160
                 ScoringModule::FortressCrossroads {
-                    weight: 15.0, 
+                    weight: 15.0,
                     base_exponent: 1.5,
                     min_crossroads: 4,
                     biome_bonus: super::structures::NetherBiomeBonus {
@@ -324,7 +342,8 @@ impl PartialOrd for ScoredSeed {
 
 impl Ord for ScoredSeed {
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        self.evaluation.total_score
+        self.evaluation
+            .total_score
             .partial_cmp(&other.evaluation.total_score)
             .unwrap_or(std::cmp::Ordering::Equal)
     }
@@ -386,8 +405,17 @@ mod tests {
     #[test]
     fn test_json_deserialization_defaults() {
         let json_str = r#"{"type":"PillagerOutpost","params":{"weight":12.5}}"#;
-        let module: ScoringModule = serde_json::from_str(json_str).expect("Failed to deserialize with defaults");
-        if let ScoringModule::PillagerOutpost { weight, base_exponent, max_afk_radius, min_count, prefer_low_y, y_weight } = module {
+        let module: ScoringModule =
+            serde_json::from_str(json_str).expect("Failed to deserialize with defaults");
+        if let ScoringModule::PillagerOutpost {
+            weight,
+            base_exponent,
+            max_afk_radius,
+            min_count,
+            prefer_low_y,
+            y_weight,
+        } = module
+        {
             assert_eq!(weight, 12.5);
             assert_eq!(base_exponent, 2.0);
             assert_eq!(max_afk_radius, 128.0);
@@ -399,4 +427,3 @@ mod tests {
         }
     }
 }
-
