@@ -26,12 +26,12 @@ jobs:
             archive_name: windows-x86_64
             ext: zip
             bin: chimera.exe
-          - os: macos-14
+          - os: macos-latest
             target: aarch64-apple-darwin
             archive_name: macos-aarch64
             ext: tar.gz
             bin: chimera
-          - os: macos-14
+          - os: macos-latest
             target: x86_64-apple-darwin
             archive_name: macos-x86_64
             ext: tar.gz
@@ -39,7 +39,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -79,7 +79,7 @@ jobs:
           Remove-Item -Recurse -Force "dist\$pkgName"
 
       - name: Upload CLI artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: cli-${{ matrix.archive_name }}
           path: dist/*.${{ matrix.ext }}
@@ -96,16 +96,16 @@ jobs:
           - os: windows-latest
             target: x86_64-pc-windows-msvc
             archive_name: windows-x86_64
-          - os: macos-14
+          - os: macos-latest
             target: aarch64-apple-darwin
             archive_name: macos-aarch64
-          - os: macos-14
+          - os: macos-latest
             target: x86_64-apple-darwin
             archive_name: macos-x86_64
     runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Install Linux Tauri dependencies
         if: runner.os == 'Linux'
@@ -118,7 +118,7 @@ jobs:
             patchelf
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: "22"
           cache: "npm"
@@ -163,7 +163,7 @@ jobs:
           Get-ChildItem "dist-gui"
 
       - name: Upload Tauri installer artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: gui-${{ matrix.archive_name }}
           path: dist-gui/*
@@ -175,7 +175,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Download all release artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           path: release-assets
           merge-multiple: true
@@ -188,7 +188,7 @@ jobs:
           cat SHA256SUMS.txt
 
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           generate_release_notes: true
           prerelease: ${{ contains(github.ref_name, '-') }}
