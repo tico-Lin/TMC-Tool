@@ -238,6 +238,7 @@ fn cmd_stop_mining(state: State<'_, AppState>) -> Result<(), String> {
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 fn cmd_get_biome_tile(
     seed: SeedArg,
@@ -273,6 +274,7 @@ fn cmd_get_world_spawn(seed: SeedArg, version: String) -> Result<[i32; 2], Strin
     chimera_core::features::seed_map::get_world_spawn(s, &version)
 }
 
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 fn cmd_get_structures_in_bounds(
     seed: SeedArg,

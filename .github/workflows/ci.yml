@@ -34,13 +34,54 @@ jobs:
         uses: Swatinem/rust-cache@v2
 
       - name: Check formatting
-        run: cargo fmt --check
+        run: cargo fmt --all -- --check
 
       - name: Run Clippy
         run: cargo clippy --workspace --exclude chimera-gui -- -D warnings
 
       - name: Run tests
         run: cargo test -p chimera-core -p chimera-cli
+
+      - name: Run experimental feature tests
+        run: cargo test -p chimera-core --features experimental
+
+  tauri-rust-check:
+    name: Tauri Rust Check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Linux Tauri dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libgtk-3-dev \
+            librsvg2-dev \
+            libayatana-appindicator3-dev \
+            pkg-config
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: tauri-rust-check
+
+      - name: Prepare frontendDist placeholder
+        run: |
+          mkdir -p crates/chimera-gui/dist
+          printf '<!doctype html><html><body></body></html>' > crates/chimera-gui/dist/index.html
+
+      - name: Run Tauri Clippy
+        run: cargo clippy --manifest-path crates/chimera-gui/src-tauri/Cargo.toml -- -D warnings
+
+      - name: Run Tauri tests
+        run: cargo test --manifest-path crates/chimera-gui/src-tauri/Cargo.toml
 
   frontend-build:
     name: Frontend Typecheck & Build
